@@ -16,6 +16,8 @@
 | `separator` / `filter` / `mixer` | 分离器、过滤器、混合器 | box |
 | `step` | 操作步骤 | box + `step_number` 徽章 |
 | `milestone` | 阶段里程碑 | `diamond` |
+| `decision` | 判断/终止条件分支 | `diamond`（≥2 条出口边） |
+| `start` / `end` / `termination` | 开始/结束/终止 | box（**双边框**） |
 | `waste` | 废料/排放出口（sink） | box |
 | `stage` | 技术路线阶段 | 用 `groups` 的 `kind: stage` |
 
@@ -36,7 +38,15 @@
 - 按**正文顺序**编号 1..N，编号一条边一个箭头前进；并行支路可同号或标 `3a/3b`（用
   `label` 区分，`step_number` 用 3）。
 - 循环/回流是回指边的 `reflux`/`recycle`，不是新步骤。
-- 编号与正文逐条对照；脚本会检出 `step_number` 重复/缺失与 self-loop。
+- 判断节点用 `kind: decision`（菱形），出口边标「是/否」；结束/终止用 `kind: end`/
+  `termination`（双边框）。
+- 编号与正文逐条对照；脚本会检出 `step_number` 重复/缺失、self-loop、decision 少于
+  2 条出口、end/termination 有出口、`waste` 边指向非 sink 等。
+
+## 阶段输入输出（groups kind=stage）
+
+- `goal` 写阶段目标；`inputs` / `outputs` 用字符串列表写本阶段的输入与输出（材料里
+  有则写，没有就留空），渲染在阶段框内小字，让读者看出推进关系而非并列罗列。
 
 ## 来源与诚实
 

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Scientific relationship schematic: spec -> editable SVG -> PNG/PDF export.
+"""Experimental apparatus / technical route: spec -> editable SVG -> PNG/PDF.
 
-Reads a drawing spec (JSON) describing entities, directed/typed relationships,
-containment groups and a legend, then:
+Reads a drawing spec (JSON) describing apparatus components, typed flows
+(material/energy/information + reflux + waste), numbered steps, stages and
+milestones, then:
 
   1. writes a layered, editable SVG (text as <text>, semantic <g> layers,
      data-source attributes on every element) — the editable source;
@@ -193,10 +194,20 @@ def build_svg(spec):
             A(f'    <text x="{x0 + 3:.1f}" y="{y0 + base + 1:.1f}" '
               f'font-size="{base*0.92:.1f}" font-weight="bold" fill="#333" '
               f'data-source="{src}">{esc(g.get("label", g.get("id","")))}</text>')
+            ty = y0 + base * 2 + 1.5
             if g.get("goal"):
-                A(f'    <text x="{x0 + 3:.1f}" y="{y0 + base*2 + 1.5:.1f}" '
+                A(f'    <text x="{x0 + 3:.1f}" y="{ty:.1f}" '
                   f'font-size="{base*0.72:.1f}" fill="#666" data-source="{src}">'
                   f'{esc(g["goal"])}</text>')
+                ty += base * 1.2
+            for key in ("inputs", "outputs"):
+                vals = g.get(key, [])
+                if vals:
+                    txt = f'{key}: ' + ", ".join(str(v) for v in vals)
+                    A(f'    <text x="{x0 + 3:.1f}" y="{ty:.1f}" '
+                      f'font-size="{base*0.68:.1f}" fill="#777" data-source="{src}">'
+                      f'{esc(txt)}</text>')
+                    ty += base * 1.1
         else:
             A(f'    <rect x="{x0:.1f}" y="{y0:.1f}" width="{w:.1f}" height="{h:.1f}" '
               f'rx="{mm(2):.1f}" fill="none" stroke="#888" stroke-width="1" '
@@ -269,6 +280,8 @@ def build_svg(spec):
         src = esc(e.get("source", ""))
         shape = e.get("shape", "rounded_rect")
         kind = e.get("kind", e.get("role", "component"))
+        if kind == "decision" and "shape" not in e:
+            shape = "diamond"
         step_no = e.get("step_number")
         label = e.get("label", e["id"])
         display = f"{step_no}. {label}" if step_no else label
@@ -295,6 +308,14 @@ def build_svg(spec):
             A(f'    <polygon points="{pts}" fill="{esc(fill)}" '
               f'stroke="{esc(stroke)}" stroke-width="1.1" data-source="{src}" '
               f'data-kind="{esc(kind)}"/>')
+        elif kind in ("end", "termination", "start"):
+            rx = mm(e.get("corner_r_mm", 5))
+            A(f'    <rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h:.1f}" '
+              f'rx="{rx:.1f}" fill="{esc(fill)}" stroke="{esc(stroke)}" '
+              f'stroke-width="1.1" data-source="{src}" data-kind="{esc(kind)}"/>')
+            A(f'    <rect x="{x+2:.1f}" y="{y+2:.1f}" width="{w-4:.1f}" '
+              f'height="{h-4:.1f}" rx="{max(rx-1,0):.1f}" fill="none" '
+              f'stroke="{esc(stroke)}" stroke-width="0.6" data-source="{src}"/>')
         else:
             rx = mm(e.get("corner_r_mm", 2.5)) if shape == "rounded_rect" else 0
             A(f'    <rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h:.1f}" '
@@ -366,135 +387,6 @@ def build_svg(spec):
 
 def _run(cmd, **kw):
     return subprocess.run(cmd, capture_output=True, text=True, **kw)
-
-
-def build_chart(spec):
-    """Render a grouped bar chart from spec['chart'].
-
-    Each bar carries its series' source and value; the Y axis title carries
-    the unit; the legend maps series -> color one-to-one. Data values are
-    plotted as given (no statistical computation).
-    """
-    page = spec.get("page", {})
-    W_mm = page.get("width_mm", 174)
-    H_mm = page.get("height_mm", 90)
-    W, H = mm(W_mm), mm(H_mm)
-    font = page.get("font_family", DEFAULT_FONT)
-    base = pt(page.get("base_font_pt", 8))
-    chart = spec.get("chart", {})
-    series = [s for s in chart.get("series", []) if s.get("values")]
-    cats = chart.get("categories", [])
-    if not cats and series:
-        cats = list(range(len(series[0]["values"])))
-    x_label = chart.get("x_label", "")
-    y_label = chart.get("y_label", "")
-
-    ml, mr, mt, mb = mm(14), mm(6), mm(12), mm(18)
-    plot_w = W - ml - mr
-    plot_h = H - mt - mb
-
-    vals = [v for s in series for v in s["values"]]
-    ymax = max(vals) if vals else 1.0
-    ymin = min(vals + [0.0])
-    if ymin > 0:
-        ymin = 0.0
-    yrange = (ymax - ymin) or 1.0
-
-    def y_of(v):
-        return mt + plot_h * (1 - (v - ymin) / yrange)
-
-    parts = []
-    A = parts.append
-    A('<?xml version="1.0" encoding="UTF-8"?>')
-    A(f'<svg xmlns="http://www.w3.org/2000/svg" width="{W_mm}mm" height="{H_mm}mm" '
-      f'viewBox="0 0 {W:.1f} {H:.1f}" font-family="{esc(font)}">')
-    A(f'  <metadata>{esc(json.dumps({"case_id": spec.get("case_id"),
-                                    "chart": chart.get("source", "")},
-                                   ensure_ascii=False))}</metadata>')
-
-    A('  <g id="layer-axes">')
-    A(f'    <line x1="{ml:.1f}" y1="{mt:.1f}" x2="{ml:.1f}" y2="{mt+plot_h:.1f}" '
-      f'stroke="#333" stroke-width="1"/>')
-    A(f'    <line x1="{ml:.1f}" y1="{mt+plot_h:.1f}" x2="{ml+plot_w:.1f}" '
-      f'y2="{mt+plot_h:.1f}" stroke="#333" stroke-width="1"/>')
-    for i in range(5):
-        v = ymin + yrange * i / 4
-        yy = y_of(v)
-        A(f'    <line x1="{ml-2:.1f}" y1="{yy:.1f}" x2="{ml:.1f}" y2="{yy:.1f}" '
-          f'stroke="#333"/>')
-        A(f'    <text x="{ml-3:.1f}" y="{yy+3:.1f}" text-anchor="end" '
-          f'font-size="{base*0.85:.1f}" fill="#333">{esc(f"{v:g}")}</text>')
-    A('  </g>')
-
-    A('  <g id="layer-axis-titles">')
-    if x_label:
-        A(f'    <text x="{ml+plot_w/2:.1f}" y="{H-2:.1f}" text-anchor="middle" '
-          f'font-size="{base:.1f}">{esc(x_label)}</text>')
-    if y_label:
-        cx, cy = mm(3), mt + plot_h / 2
-        A(f'    <text x="{cx:.1f}" y="{cy:.1f}" text-anchor="middle" '
-          f'font-size="{base:.1f}" transform="rotate(-90 {cx:.1f} {cy:.1f})">'
-          f'{esc(y_label)}</text>')
-    A('  </g>')
-
-    n_cats = max(len(cats), 1)
-    n_ser = max(len(series), 1)
-    group_w = plot_w / n_cats
-    bar_w = group_w * 0.8 / n_ser
-    A('  <g id="layer-bars">')
-    for i, cat in enumerate(cats):
-        gx = ml + i * group_w
-        A(f'    <text x="{gx+group_w/2:.1f}" y="{mt+plot_h+mm(3.5):.1f}" '
-          f'text-anchor="middle" font-size="{base*0.85:.1f}" fill="#333">'
-          f'{esc(str(cat))}</text>')
-        for j, s in enumerate(series):
-            v = s["values"][i] if i < len(s["values"]) else 0.0
-            err = (s["errors"][i] if s.get("errors") and i < len(s["errors"])
-                   else None)
-            bx = gx + group_w * 0.1 + j * bar_w
-            by = y_of(v)
-            bh = (mt + plot_h) - by
-            color = s.get("color", "#0a8a3a")
-            src = esc(s.get("source", ""))
-            A(f'    <rect x="{bx:.1f}" y="{by:.1f}" width="{bar_w:.1f}" '
-              f'height="{bh:.1f}" fill="{esc(color)}" data-source="{src}" '
-              f'data-series="{esc(s.get("label",""))}" data-value="{v:g}" '
-              f'data-error="{"" if err is None else f"{err:g}"}" '
-              f'data-error-kind="{esc(s.get("error_kind",""))}" '
-              f'data-n="{s.get("n","")}"/>')
-            A(f'    <text x="{bx+bar_w/2:.1f}" y="{by-2:.1f}" text-anchor="middle" '
-              f'font-size="{base*0.8:.1f}" fill="#333">{esc(f"{v:g}")}</text>')
-            if err is not None:
-                ey = max(y_of(v + err), mm(2))
-                cx = bx + bar_w / 2
-                A(f'    <line x1="{cx:.1f}" y1="{by:.1f}" x2="{cx:.1f}" y2="{ey:.1f}" '
-                  f'stroke="#333" stroke-width="0.6"/>')
-                A(f'    <line x1="{cx-2:.1f}" y1="{ey:.1f}" x2="{cx+2:.1f}" y2="{ey:.1f}" '
-                  f'stroke="#333" stroke-width="0.6"/>')
-    A('  </g>')
-
-    if n_ser > 1:
-        lx, ly = ml + plot_w - mm(30), mt - mm(1)
-        A('  <g id="layer-legend">')
-        for j, s in enumerate(series):
-            color = s.get("color", "#0a8a3a")
-            iy = ly + j * mm(5)
-            lab = s.get("label", "")
-            if isinstance(s.get("n"), (int, float)):
-                lab = f"{lab} (n={int(s['n'])})"
-            A(f'    <rect x="{lx:.1f}" y="{iy:.1f}" width="{mm(3):.1f}" '
-              f'height="{mm(3):.1f}" fill="{esc(color)}"/>')
-            A(f'    <text x="{lx+mm(4.5):.1f}" y="{iy+mm(2.5):.1f}" '
-              f'font-size="{base*0.85:.1f}">{esc(lab)}</text>')
-        A('  </g>')
-
-    if page.get("panel_label"):
-        A(f'  <g id="layer-panel"><text x="{mm(2):.1f}" y="{mm(6):.1f}" '
-          f'font-size="{base*1.3:.1f}" font-weight="bold">'
-          f'{esc(page["panel_label"])}</text></g>')
-
-    A('</svg>')
-    return "\n".join(parts) + "\n"
 
 
 def layout_check(spec):
@@ -570,14 +462,33 @@ def validate_spec(spec):
                              f"'{steps[n]}' and '{e.get('id')}'")
             else:
                 steps[n] = e.get("id")
+    # flow semantics: decision needs branches, end/termination has no outflow,
+    # waste must end at a waste/end sink (no dangling discharge)
+    outdeg = {}
+    for ed in edges:
+        if ed.get("from"):
+            outdeg[ed["from"]] = outdeg.get(ed["from"], 0) + 1
+    for e in ents:
+        k = e.get("kind")
+        if k == "decision" and outdeg.get(e["id"], 0) < 2:
+            warns.append(f"decision '{e['id']}' has fewer than 2 outgoing "
+                         "branches")
+        if k in ("end", "termination") and outdeg.get(e["id"], 0) > 0:
+            warns.append(f"{k} node '{e['id']}' should have no outgoing flow")
+    for i, ed in enumerate(edges):
+        if ed.get("type") in ("waste", "discharge"):
+            t = ents_by_id.get(ed.get("to"))
+            if t and t.get("kind") not in ("waste", "end", "termination"):
+                warns.append(f"edge[{i}] {ed['type']} should point to a "
+                             "waste/end sink, not a regular component")
     # legend consistency: every distinct edge type used should appear in legend
     used_types = {ed.get("type") for ed in edges if ed.get("type")}
     legend_types = {it.get("type") for it in (spec.get("legend") or {}).get("items", [])}
     missing = used_types - legend_types
     if missing and len(used_types) > 1:
         warns.append(f"legend missing flow type(s): {sorted(missing)}")
-    if not ents and not edges and not spec.get("chart"):
-        warns.append("spec has no entities/edges and no chart")
+    if not ents and not edges:
+        warns.append("spec has no entities/edges")
     return warns
 
 
@@ -853,10 +764,9 @@ def main():
     outdir.mkdir(parents=True, exist_ok=True)
 
     normalize_spec(spec)
-    is_chart = bool(spec.get("chart", {}).get("series"))
     spec_warnings = validate_spec(spec)
-    svg_text = build_chart(spec) if is_chart else build_svg(spec)
-    layout_warnings = layout_check(spec) if not is_chart else []
+    svg_text = build_svg(spec)
+    layout_warnings = layout_check(spec)
     svg_path = outdir / (args.name + ".svg")
     svg_path.write_text(svg_text, encoding="utf-8")
     (outdir / (args.name + ".spec.json")).write_text(

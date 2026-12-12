@@ -44,12 +44,14 @@
 
 - **entity**：`id`、`label`、`kind`、`source` 必填；`x_mm/y_mm` 可选（缺省自动布局）；
   `w_mm/h_mm` 默认 30×12。`shape` ∈ rounded_rect/circle/ellipse/**cylinder**/
-  **diamond**（罐体用 cylinder，里程碑用 diamond）。`params` 为 `[{key, value,
-  source}]`，写进节点内小字。`step_number` 用于编号步骤（流程图）。
+  **diamond**（罐体用 cylinder，里程碑/判断用 diamond）。`params` 为 `[{key, value,
+  source}]`，写进节点内小字。`step_number` 用于编号步骤（流程图）。`kind: decision`
+  渲染为菱形（须 ≥2 出口边），`kind: start/end/termination` 渲染为双边框节点。
 - **edge**：`from`/`to`/`type`/`source` 必填；`type` 见 `connection-grammar.md`；
-  `label` 可写例如「迭代优化」；`confidence` ∈ certain/uncertain。
-- **group**：技术路线阶段用 `kind: "stage"` + `goal`；`members` 列出内部里程碑/
-  单元。装置图通常 `groups: []`。
+  `label` 可写「是/否/迭代优化」等；`confidence` ∈ certain/uncertain。
+- **group**：技术路线阶段用 `kind: "stage"` + `goal` + 可选 `inputs`/`outputs`
+  （字符串列表，渲染在阶段框内）；`members` 列出内部里程碑/单元。装置图通常
+  `groups: []`。
 - **legend**：`items[].type` 与图内用到的 `edge.type` 一一对应（脚本校验）。
 
 ## 输出（脚本自动生成）
