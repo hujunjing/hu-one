@@ -41,10 +41,13 @@
 - **entity**：`id`、`label`、`kind`、`source` 必填；`x_mm/y_mm` 可选（缺省自动布局），
   `w_mm/h_mm` 默认 30×12；`shape` ∈ rounded_rect/circle/ellipse；
   `fill`/`stroke` 可编码数据（值→颜色需在 legend 说明）；`italic` 用于基因/RNA。
+  `kind` 见 `naming-rules.md`（含 `transcription_factor`/`kinase`/`enzyme`）。
 - **edge**：`from`/`to`/`type`/`source` 必填；`type` 见 `interaction-grammar.md`；
-  `label` 可写证据/注释；`confidence` ∈ certain/uncertain。
+  `label` 可写证据/注释；`confidence` ∈ certain/uncertain（uncertain 渲染为灰色虚线）。
+  反馈边（闭合回路）由脚本自动检出并画成弯曲弧线，无需手标。
 - **group**：`kind` ∈ extracellular/membrane/cytoplasm/nucleus/organelle/compartment；
-  `members` 列出内部实体 id。**受体画在膜上、转录因子画在核内**，不要混放。
+  `members` 列出内部实体 id。**受体画在膜上、转录因子画在核内**，不要混放（脚本会
+  按 `kind` 校验区室归属）。
 - **legend**：`items[].type` 与图内用到的 `edge.type` 一一对应（脚本校验）。
 
 ## 输出（脚本自动生成）

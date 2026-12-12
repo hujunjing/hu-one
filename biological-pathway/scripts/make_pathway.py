@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Scientific relationship schematic: spec -> editable SVG -> PNG/PDF export.
+"""Biological mechanism/pathway figure: spec -> editable SVG -> PNG/PDF export.
 
-Reads a drawing spec (JSON) describing entities, directed/typed relationships,
-containment groups and a legend, then:
+Reads a drawing spec (JSON) describing biological entities, typed interactions
+(activation/inhibition/phosphorylation/ubiquitination/binding/…), cellular
+compartments and a legend, then:
 
   1. writes a layered, editable SVG (text as <text>, semantic <g> layers,
      data-source attributes on every element) — the editable source;
@@ -98,6 +99,40 @@ def rect_boundary(cx, cy, hw, hh, dx, dy):
     return cx + dx * t, cy + dy * t
 
 
+def _mark_feedback_edges(spec):
+    """Detect edges that close a cycle (feedback loops) via DFS and tag them,
+    so auto-layout ignores them for ranking and build_svg draws them curved.
+
+    A directed edge u->v is a back/feedback edge when v is still on the current
+    DFS recursion stack (i.e. v is an ancestor of u), which is exactly what
+    closes a cycle."""
+    ents = spec.get("entities", [])
+    ids = {e["id"] for e in ents}
+    edges = spec.get("edges", [])
+    adj = {e["id"]: [] for e in ents}
+    for i, ed in enumerate(edges):
+        if ed.get("from") in ids and ed.get("to") in ids and ed.get("directed", True):
+            adj[ed["from"]].append((ed["to"], i))
+    color = {e["id"]: 0 for e in ents}  # 0 white, 1 gray (on stack), 2 black
+    back = set()
+
+    def dfs(u):
+        color[u] = 1
+        for v, i in adj.get(u, []):
+            if color.get(v) == 1:
+                back.add(i)
+            elif color.get(v) == 0:
+                dfs(v)
+        color[u] = 2
+
+    for e in ents:
+        if color[e["id"]] == 0:
+            dfs(e["id"])
+    for i in back:
+        edges[i]["feedback"] = True
+    return spec
+
+
 def auto_layout(spec):
     """Assign coordinates to entities lacking them (layered left->right)."""
     ents = spec["entities"]
@@ -105,10 +140,13 @@ def auto_layout(spec):
     for e in ents:
         e["w_mm"] = e.get("w_mm", 30.0)
         e["h_mm"] = e.get("h_mm", 12.0)
-    # ranks via longest path from sources
+    # ranks via longest path from sources; skip feedback edges so the cycle
+    # does not collapse downstream nodes to rank 0
     adj = {e["id"]: [] for e in ents}
     indeg = {e["id"]: 0 for e in ents}
     for ed in spec.get("edges", []):
+        if ed.get("feedback"):
+            continue
         if ed.get("directed", True) and ed["from"] in adj and ed["to"] in adj:
             adj[ed["from"]].append(ed["to"])
             indeg[ed["to"]] += 1
@@ -147,6 +185,7 @@ def auto_layout(spec):
 
 
 def normalize_spec(spec):
+    _mark_feedback_edges(spec)
     ents_by_id = {e["id"]: e for e in spec.get("entities", [])}
     if any(("x_mm" not in e) or ("y_mm" not in e) for e in ents_by_id.values()):
         auto_layout(spec)
@@ -248,33 +287,54 @@ def build_svg(spec):
         aw = mm(a.get("w_mm", 30)) / 2
         sx, sy = rect_boundary(ax, ay, aw, ah, -ux, -uy)
         dashattr = f' stroke-dasharray="{esc(dash)}"' if dash else ""
+        # evidence strength: uncertain edges render gray + dotted (still keep
+        # the arrow/T-bar/marker shape so the interaction type stays legible)
+        if ed.get("confidence") == "uncertain":
+            if ed.get("color") is None:
+                color = "#999999"
+            dash = dash or "2,3"
+            dashattr = f' stroke-dasharray="{esc(dash)}"'
         src = esc(ed.get("source", ""))
-        A(f'    <line x1="{sx:.1f}" y1="{sy:.1f}" x2="{tx:.1f}" y2="{ty:.1f}" '
-          f'stroke="{esc(color)}" stroke-width="{sw}"{dashattr} '
-          f'data-source="{src}" data-type="{esc(ed.get("type",""))}"/>')
+        # approach direction at the target (straight line or curve tangent)
+        if ed.get("feedback"):
+            k = mm(16)
+            cx0 = (sx + tx) / 2 - uy * k
+            cy0 = (sy + ty) / 2 + ux * k
+            A(f'    <path d="M {sx:.1f} {sy:.1f} Q {cx0:.1f} {cy0:.1f} '
+              f'{tx:.1f} {ty:.1f}" fill="none" stroke="{esc(color)}" '
+              f'stroke-width="{sw}"{dashattr} data-source="{src}" '
+              f'data-type="{esc(ed.get("type",""))}" data-feedback="true"/>')
+            hx, hy = tx - cx0, ty - cy0
+            hn = math.hypot(hx, hy) or 1.0
+            hx, hy = hx / hn, hy / hn
+        else:
+            A(f'    <line x1="{sx:.1f}" y1="{sy:.1f}" x2="{tx:.1f}" y2="{ty:.1f}" '
+              f'stroke="{esc(color)}" stroke-width="{sw}"{dashattr} '
+              f'data-source="{src}" data-type="{esc(ed.get("type",""))}"/>')
+            hx, hy = ux, uy
         if sty.get("double"):
-            ox, oy = -uy * 2.5, ux * 2.5
+            ox, oy = -hy * 2.5, hx * 2.5
             A(f'    <line x1="{sx+ox:.1f}" y1="{sy+oy:.1f}" x2="{tx+ox:.1f}" '
               f'y2="{ty+oy:.1f}" stroke="{esc(color)}" stroke-width="{sw*0.8:.1f}" '
               f'{dashattr} data-source="{src}"/>')
         if sty.get("arrow"):
             # arrowhead just before the target boundary
-            px, py = tx - ux * 7, ty - uy * 7
-            bx1, by1 = px - uy * 3.2 - ux * 7, py + ux * 3.2 - uy * 7
-            bx2, by2 = px + uy * 3.2 - ux * 7, py - ux * 3.2 - uy * 7
+            px, py = tx - hx * 7, ty - hy * 7
+            bx1, by1 = px - hy * 3.2 - hx * 7, py + hx * 3.2 - hy * 7
+            bx2, by2 = px + hy * 3.2 - hx * 7, py - hx * 3.2 - hy * 7
             A(f'    <polygon points="{tx:.1f},{ty:.1f} {bx1:.1f},{by1:.1f} '
               f'{bx2:.1f},{by2:.1f}" fill="{esc(color)}" data-source="{src}"/>')
         elif sty.get("bar"):
             # inhibition T-bar at the target boundary
-            px, py = tx - ux * 1, ty - uy * 1
-            bx1, by1 = px - uy * 4, py + ux * 4
-            bx2, by2 = px + uy * 4, py - ux * 4
+            px, py = tx - hx * 1, ty - hy * 1
+            bx1, by1 = px - hy * 4, py + hx * 4
+            bx2, by2 = px + hy * 4, py - hx * 4
             A(f'    <line x1="{bx1:.1f}" y1="{by1:.1f}" x2="{bx2:.1f}" y2="{by2:.1f}" '
               f'stroke="{esc(color)}" stroke-width="{sw}" data-source="{src}"/>')
         if sty.get("marker"):
             # covalent-modification marker (P / Ub / Ac / …) near the arrowhead
-            mx, my = tx - ux * 14, ty - uy * 14
-            ox, oy = -uy * 5, ux * 5
+            mx, my = tx - hx * 14, ty - hy * 14
+            ox, oy = -hy * 5, hx * 5
             A(f'    <circle cx="{mx+ox:.1f}" cy="{my+oy:.1f}" r="{mm(1.9):.1f}" '
               f'fill="white" stroke="{esc(color)}" stroke-width="0.7"/>')
             A(f'    <text x="{mx+ox:.1f}" y="{my+oy+2.0:.1f}" text-anchor="middle" '
@@ -358,135 +418,6 @@ def _run(cmd, **kw):
     return subprocess.run(cmd, capture_output=True, text=True, **kw)
 
 
-def build_chart(spec):
-    """Render a grouped bar chart from spec['chart'].
-
-    Each bar carries its series' source and value; the Y axis title carries
-    the unit; the legend maps series -> color one-to-one. Data values are
-    plotted as given (no statistical computation).
-    """
-    page = spec.get("page", {})
-    W_mm = page.get("width_mm", 174)
-    H_mm = page.get("height_mm", 90)
-    W, H = mm(W_mm), mm(H_mm)
-    font = page.get("font_family", DEFAULT_FONT)
-    base = pt(page.get("base_font_pt", 8))
-    chart = spec.get("chart", {})
-    series = [s for s in chart.get("series", []) if s.get("values")]
-    cats = chart.get("categories", [])
-    if not cats and series:
-        cats = list(range(len(series[0]["values"])))
-    x_label = chart.get("x_label", "")
-    y_label = chart.get("y_label", "")
-
-    ml, mr, mt, mb = mm(14), mm(6), mm(12), mm(18)
-    plot_w = W - ml - mr
-    plot_h = H - mt - mb
-
-    vals = [v for s in series for v in s["values"]]
-    ymax = max(vals) if vals else 1.0
-    ymin = min(vals + [0.0])
-    if ymin > 0:
-        ymin = 0.0
-    yrange = (ymax - ymin) or 1.0
-
-    def y_of(v):
-        return mt + plot_h * (1 - (v - ymin) / yrange)
-
-    parts = []
-    A = parts.append
-    A('<?xml version="1.0" encoding="UTF-8"?>')
-    A(f'<svg xmlns="http://www.w3.org/2000/svg" width="{W_mm}mm" height="{H_mm}mm" '
-      f'viewBox="0 0 {W:.1f} {H:.1f}" font-family="{esc(font)}">')
-    A(f'  <metadata>{esc(json.dumps({"case_id": spec.get("case_id"),
-                                    "chart": chart.get("source", "")},
-                                   ensure_ascii=False))}</metadata>')
-
-    A('  <g id="layer-axes">')
-    A(f'    <line x1="{ml:.1f}" y1="{mt:.1f}" x2="{ml:.1f}" y2="{mt+plot_h:.1f}" '
-      f'stroke="#333" stroke-width="1"/>')
-    A(f'    <line x1="{ml:.1f}" y1="{mt+plot_h:.1f}" x2="{ml+plot_w:.1f}" '
-      f'y2="{mt+plot_h:.1f}" stroke="#333" stroke-width="1"/>')
-    for i in range(5):
-        v = ymin + yrange * i / 4
-        yy = y_of(v)
-        A(f'    <line x1="{ml-2:.1f}" y1="{yy:.1f}" x2="{ml:.1f}" y2="{yy:.1f}" '
-          f'stroke="#333"/>')
-        A(f'    <text x="{ml-3:.1f}" y="{yy+3:.1f}" text-anchor="end" '
-          f'font-size="{base*0.85:.1f}" fill="#333">{esc(f"{v:g}")}</text>')
-    A('  </g>')
-
-    A('  <g id="layer-axis-titles">')
-    if x_label:
-        A(f'    <text x="{ml+plot_w/2:.1f}" y="{H-2:.1f}" text-anchor="middle" '
-          f'font-size="{base:.1f}">{esc(x_label)}</text>')
-    if y_label:
-        cx, cy = mm(3), mt + plot_h / 2
-        A(f'    <text x="{cx:.1f}" y="{cy:.1f}" text-anchor="middle" '
-          f'font-size="{base:.1f}" transform="rotate(-90 {cx:.1f} {cy:.1f})">'
-          f'{esc(y_label)}</text>')
-    A('  </g>')
-
-    n_cats = max(len(cats), 1)
-    n_ser = max(len(series), 1)
-    group_w = plot_w / n_cats
-    bar_w = group_w * 0.8 / n_ser
-    A('  <g id="layer-bars">')
-    for i, cat in enumerate(cats):
-        gx = ml + i * group_w
-        A(f'    <text x="{gx+group_w/2:.1f}" y="{mt+plot_h+mm(3.5):.1f}" '
-          f'text-anchor="middle" font-size="{base*0.85:.1f}" fill="#333">'
-          f'{esc(str(cat))}</text>')
-        for j, s in enumerate(series):
-            v = s["values"][i] if i < len(s["values"]) else 0.0
-            err = (s["errors"][i] if s.get("errors") and i < len(s["errors"])
-                   else None)
-            bx = gx + group_w * 0.1 + j * bar_w
-            by = y_of(v)
-            bh = (mt + plot_h) - by
-            color = s.get("color", "#0a8a3a")
-            src = esc(s.get("source", ""))
-            A(f'    <rect x="{bx:.1f}" y="{by:.1f}" width="{bar_w:.1f}" '
-              f'height="{bh:.1f}" fill="{esc(color)}" data-source="{src}" '
-              f'data-series="{esc(s.get("label",""))}" data-value="{v:g}" '
-              f'data-error="{"" if err is None else f"{err:g}"}" '
-              f'data-error-kind="{esc(s.get("error_kind",""))}" '
-              f'data-n="{s.get("n","")}"/>')
-            A(f'    <text x="{bx+bar_w/2:.1f}" y="{by-2:.1f}" text-anchor="middle" '
-              f'font-size="{base*0.8:.1f}" fill="#333">{esc(f"{v:g}")}</text>')
-            if err is not None:
-                ey = max(y_of(v + err), mm(2))
-                cx = bx + bar_w / 2
-                A(f'    <line x1="{cx:.1f}" y1="{by:.1f}" x2="{cx:.1f}" y2="{ey:.1f}" '
-                  f'stroke="#333" stroke-width="0.6"/>')
-                A(f'    <line x1="{cx-2:.1f}" y1="{ey:.1f}" x2="{cx+2:.1f}" y2="{ey:.1f}" '
-                  f'stroke="#333" stroke-width="0.6"/>')
-    A('  </g>')
-
-    if n_ser > 1:
-        lx, ly = ml + plot_w - mm(30), mt - mm(1)
-        A('  <g id="layer-legend">')
-        for j, s in enumerate(series):
-            color = s.get("color", "#0a8a3a")
-            iy = ly + j * mm(5)
-            lab = s.get("label", "")
-            if isinstance(s.get("n"), (int, float)):
-                lab = f"{lab} (n={int(s['n'])})"
-            A(f'    <rect x="{lx:.1f}" y="{iy:.1f}" width="{mm(3):.1f}" '
-              f'height="{mm(3):.1f}" fill="{esc(color)}"/>')
-            A(f'    <text x="{lx+mm(4.5):.1f}" y="{iy+mm(2.5):.1f}" '
-              f'font-size="{base*0.85:.1f}">{esc(lab)}</text>')
-        A('  </g>')
-
-    if page.get("panel_label"):
-        A(f'  <g id="layer-panel"><text x="{mm(2):.1f}" y="{mm(6):.1f}" '
-          f'font-size="{base*1.3:.1f}" font-weight="bold">'
-          f'{esc(page["panel_label"])}</text></g>')
-
-    A('</svg>')
-    return "\n".join(parts) + "\n"
-
-
 def layout_check(spec):
     """Heuristic layout warnings: entity-box overlap and out-of-canvas."""
     warnings = []
@@ -541,17 +472,40 @@ def validate_spec(spec):
         kind = e.get("kind", e.get("role", ""))
         if kind and kind not in ("gene", "protein", "complex", "family",
                                  "cell", "compartment", "rna", "mrna",
-                                 "metabolite", "ligand", "receptor", ""):
+                                 "metabolite", "ligand", "receptor",
+                                 "transcription_factor", "kinase", "enzyme", ""):
             warns.append(f"entity[{i}] '{e.get('id')}' has unusual kind "
                          f"'{kind}' — use gene/protein/complex/cell/compartment")
+        if kind in ("gene", "rna", "mrna") and e.get("italic") is False:
+            warns.append(f"entity[{i}] '{e.get('id')}' is a {kind} but "
+                         "italic:false — genes/RNA should be italic")
+    # compartment placement: receptors on membrane, ligands extracellular,
+    # genes/transcription factors in the nucleus (only if those compartments exist)
+    groups = spec.get("groups", []) or []
+    group_kinds = {g["kind"]: set(g.get("members", [])) for g in groups
+                   if g.get("kind")}
+    for i, e in enumerate(ents):
+        kind = e.get("kind", "")
+        eid = e["id"]
+        if kind == "receptor" and "membrane" in group_kinds \
+                and eid not in group_kinds["membrane"]:
+            warns.append(f"receptor '{eid}' is not inside a 'membrane' "
+                         "compartment — check cross-membrane placement")
+        if kind == "ligand" and "extracellular" in group_kinds \
+                and eid not in group_kinds["extracellular"]:
+            warns.append(f"ligand '{eid}' is not inside the 'extracellular' "
+                         "compartment")
+        if kind in ("gene", "rna", "mrna", "transcription_factor") \
+                and "nucleus" in group_kinds and eid not in group_kinds["nucleus"]:
+            warns.append(f"{kind} '{eid}' is not inside the 'nucleus' compartment")
     # legend consistency: every distinct edge type used should appear in legend
     used_types = {ed.get("type") for ed in edges if ed.get("type")}
     legend_types = {it.get("type") for it in (spec.get("legend") or {}).get("items", [])}
     missing = used_types - legend_types
     if missing and len(used_types) > 1:
         warns.append(f"legend missing interaction type(s): {sorted(missing)}")
-    if not ents and not edges and not spec.get("chart"):
-        warns.append("spec has no entities/edges and no chart")
+    if not ents and not edges:
+        warns.append("spec has no entities/edges")
     return warns
 
 
@@ -585,10 +539,16 @@ def build_data_map(spec):
             enc = "arrow (activation/causal)"
         else:
             enc = "plain line (binding/interaction)"
+        if ed.get("feedback"):
+            enc = "curved feedback " + enc
+        if ed.get("confidence") == "uncertain":
+            enc += " (gray dotted = uncertain)"
         glyphs.append({"id": f"edge-{i}", "kind": "edge",
                        "from": ed.get("from"), "to": ed.get("to"),
                        "type": ed.get("type", "undirected"),
                        "label": ed.get("label", ""),
+                       "confidence": ed.get("confidence", "certain"),
+                       "feedback": bool(ed.get("feedback")),
                        "encoding": enc,
                        "source": ed.get("source", "")})
     for i, g in enumerate(spec.get("groups", [])):
@@ -824,10 +784,9 @@ def main():
     outdir.mkdir(parents=True, exist_ok=True)
 
     normalize_spec(spec)
-    is_chart = bool(spec.get("chart", {}).get("series"))
     spec_warnings = validate_spec(spec)
-    svg_text = build_chart(spec) if is_chart else build_svg(spec)
-    layout_warnings = layout_check(spec) if not is_chart else []
+    svg_text = build_svg(spec)
+    layout_warnings = layout_check(spec)
     svg_path = outdir / (args.name + ".svg")
     svg_path.write_text(svg_text, encoding="utf-8")
     (outdir / (args.name + ".spec.json")).write_text(

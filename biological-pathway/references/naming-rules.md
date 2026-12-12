@@ -31,8 +31,14 @@
 | `family` | TNF 家族, Bcl-2 家族 | 正体 |
 | `cell` | 巨噬细胞, T 细胞 | 正体 |
 | `ligand` / `receptor` | TNF-α / TNFR1 | 正体，受体画在膜上 |
+| `transcription_factor` | NF-κB, STAT3 | 正体，在核内发挥作用 |
+| `kinase` / `enzyme` | IKK, JAK | 正体，标记催化功能 |
 | `metabolite` | ATP, cAMP | 正体 |
 | `compartment`（用 `groups` 表达） | 胞外/膜/胞质/核 | 区室框 |
+
+> 脚本会据 `kind` 做区室一致性校验：`receptor` 须在 `membrane` 组、`ligand` 须在
+> `extracellular` 组、`transcription_factor`/`gene` 须在 `nucleus` 组（仅当对应区室
+> 存在时）。`gene`/`rna`/`mrna` 显式 `italic:false` 会告警。
 
 ## 权威命名与来源
 
