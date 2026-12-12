@@ -80,6 +80,59 @@ def pt(v):
     return float(v) * 96.0 / 72.0
 
 
+def _lerp_color(c1, c2, t):
+    """Linear interpolation between two '#rrggbb' colors at t in [0,1]."""
+    t = max(0.0, min(1.0, t))
+    a = tuple(int(c1[i:i + 2], 16) for i in (1, 3, 5))
+    b = tuple(int(c2[i:i + 2], 16) for i in (1, 3, 5))
+    rgb = tuple(round(a[i] + (b[i] - a[i]) * t) for i in range(3))
+    return f"#{rgb[0]:02x}{rgb[1]:02x}{rgb[2]:02x}"
+
+
+def _port_position(x, y, w, h, side, idx, n):
+    """Anchor point of a port on a rectangle boundary. side in t/b/l/r."""
+    if n <= 0:
+        n = 1
+    frac = (idx + 1) / (n + 1)
+    if side == "top":
+        return x + w * frac, y
+    if side == "bottom":
+        return x + w * frac, y + h
+    if side == "left":
+        return x, y + h * frac
+    return x + w, y + h * frac
+
+
+_SIDES = {"t": "top", "b": "bottom", "l": "left", "r": "right"}
+
+
+def _port_anchor(e, port_ref):
+    """Return the (px,py) anchor of a named port on entity e, else None."""
+    if not port_ref:
+        return None
+    x, y = mm(e.get("x_mm")), mm(e.get("y_mm"))
+    w, h = mm(e.get("w_mm", 30)), mm(e.get("h_mm", 12))
+    ports = e.get("ports", []) or []
+    by_side = {}
+    order = []
+    for p in ports:
+        side = _SIDES.get((p.get("side") if isinstance(p, dict)
+                           else str(p))[:1], "right")
+        pid = p.get("id", "") if isinstance(p, dict) else ""
+        by_side.setdefault(side, []).append(pid)
+        if side not in order:
+            order.append(side)
+    for side in order:
+        plist = by_side[side]
+        for i, pid in enumerate(plist):
+            if pid == port_ref:
+                return _port_position(x, y, w, h, side, i, len(plist))
+    side = _SIDES.get(str(port_ref)[:1], port_ref)
+    if side in ("top", "bottom", "left", "right"):
+        return _port_position(x, y, w, h, side, 0, 1)
+    return None
+
+
 def rect_boundary(cx, cy, hw, hh, dx, dy):
     """Point on the rectangle boundary from (cx,cy) along direction (dx,dy)."""
     if abs(dx) < 1e-9 and abs(dy) < 1e-9:
@@ -133,8 +186,12 @@ def auto_layout(spec):
         y = margin
         for eid in members:
             e = ents_by_id[eid]
-            e.setdefault("x_mm", margin + k * 46.0)
-            e.setdefault("y_mm", y)
+            if e.get("x_mm") is None or (isinstance(e.get("x_mm"), float)
+                                         and not math.isfinite(e["x_mm"])):
+                e["x_mm"] = margin + k * 46.0
+            if e.get("y_mm") is None or (isinstance(e.get("y_mm"), float)
+                                         and not math.isfinite(e["y_mm"])):
+                e["y_mm"] = y
             y += e["h_mm"] + gap_y
     width = max((e.get("x_mm", 0) + e.get("w_mm", 30) for e in ents), default=30)
     height = max((e.get("y_mm", 0) + e.get("h_mm", 12) for e in ents), default=20)
@@ -144,7 +201,10 @@ def auto_layout(spec):
 
 def normalize_spec(spec):
     ents_by_id = {e["id"]: e for e in spec.get("entities", [])}
-    if any(("x_mm" not in e) or ("y_mm" not in e) for e in ents_by_id.values()):
+    def _bad(v):
+        return v is None or (isinstance(v, float) and not math.isfinite(v))
+    if any(_bad(e.get("x_mm")) or _bad(e.get("y_mm"))
+           for e in ents_by_id.values()):
         auto_layout(spec)
 
 
@@ -159,6 +219,20 @@ def build_svg(spec):
     ents = spec.get("entities", [])
     ents_by_id = {e["id"]: e for e in ents}
     groups = spec.get("groups", [])
+    # sort so parent containers render before their nested children
+    gmap = {g.get("id"): g for g in groups if g.get("id")}
+
+    def _depth(gid, _seen=None):
+        _seen = _seen or set()
+        if gid in _seen or gid not in gmap:
+            return 0
+        _seen.add(gid)
+        parent = gmap[gid].get("parent")
+        if not parent:
+            return 0
+        return 1 + _depth(parent, _seen)
+
+    groups = sorted(groups, key=lambda g: _depth(g.get("id")))
     legend = spec.get("legend")
     parts = []
     A = parts.append
@@ -200,7 +274,7 @@ def build_svg(spec):
                   f'font-size="{base*0.72:.1f}" fill="#666" data-source="{src}">'
                   f'{esc(g["goal"])}</text>')
                 ty += base * 1.2
-            for key in ("inputs", "outputs"):
+            for key in ("inputs", "outputs", "methods"):
                 vals = g.get(key, [])
                 if vals:
                     txt = f'{key}: ' + ", ".join(str(v) for v in vals)
@@ -208,11 +282,25 @@ def build_svg(spec):
                       f'font-size="{base*0.68:.1f}" fill="#777" data-source="{src}">'
                       f'{esc(txt)}</text>')
                     ty += base * 1.1
+            if g.get("depends_on"):
+                dep = g.get("depends_on")
+                dep = dep if isinstance(dep, list) else [dep]
+                txt = "depends_on: " + ", ".join(str(v) for v in dep)
+                A(f'    <text x="{x0 + 3:.1f}" y="{ty:.1f}" '
+                  f'font-size="{base*0.68:.1f}" fill="#777" data-source="{src}">'
+                  f'{esc(txt)}</text>')
+        elif kind in ("assembly", "unit"):
+            A(f'    <rect x="{x0:.1f}" y="{y0:.1f}" width="{w:.1f}" height="{h:.1f}" '
+              f'rx="{mm(3):.1f}" fill="#eef3f9" stroke="#3a5f8a" stroke-width="1.1" '
+              f'data-source="{src}" data-kind="{esc(kind)}"/>')
+            A(f'    <text x="{x0 + 3:.1f}" y="{y0 + base + 1:.1f}" '
+              f'font-size="{base*0.9:.1f}" font-weight="bold" fill="#2a4a6a" '
+              f'data-source="{src}">{esc(g.get("label", g.get("id","")))}</text>')
         else:
             A(f'    <rect x="{x0:.1f}" y="{y0:.1f}" width="{w:.1f}" height="{h:.1f}" '
               f'rx="{mm(2):.1f}" fill="none" stroke="#888" stroke-width="1" '
               f'stroke-dasharray="4,3" data-source="{src}" data-kind="{esc(kind)}"/>')
-        if kind != "stage":
+        if kind != "stage" and kind not in ("assembly", "unit"):
             A(f'    <text x="{x0 + 3:.1f}" y="{y0 + base + 1:.1f}" font-size="{base*0.9:.1f}" '
               f'fill="#555" data-source="{src}">{esc(g.get("label", g.get("id","")))}</text>')
     A('  </g>')
@@ -227,20 +315,44 @@ def build_svg(spec):
                               EDGE_STYLES["undirected"])
         color = ed.get("color", sty.get("color", "#666666"))
         dash = ed.get("dash", sty.get("dash"))
+        # uncertain connection: gray + dashed to signal unverified direction
+        if ed.get("confidence") == "uncertain":
+            color = "#999999"
+            dash = dash or "2,3"
         sw = ed.get("stroke_width", sty.get("stroke_width", 1.6))
+        # data encoding: value -> stroke width via a width scale
+        val = ed.get("value")
+        ws = ed.get("width_scale")
+        if isinstance(val, (int, float)) and isinstance(ws, dict) \
+                and "min" in ws and "max" in ws:
+            span = (ws["max"] - ws["min"]) or 1.0
+            t = (val - ws["min"]) / span
+            wmin = ws.get("min_w", 0.6)
+            wmax = ws.get("max_w", 3.0)
+            sw = round(wmin + t * (wmax - wmin), 2)
         ax = mm(a.get("x_mm")) + mm(a.get("w_mm", 30)) / 2
         ay = mm(a.get("y_mm")) + mm(a.get("h_mm", 12)) / 2
         bx = mm(b.get("x_mm")) + mm(b.get("w_mm", 30)) / 2
         by = mm(b.get("y_mm")) + mm(b.get("h_mm", 12)) / 2
-        dx, dy = bx - ax, by - ay
+        pa = _port_anchor(a, ed.get("from_port"))
+        pb = _port_anchor(b, ed.get("to_port"))
+        if pa and pb:
+            sx, sy = pa
+            tx, ty = pb
+        else:
+            dx, dy = bx - ax, by - ay
+            n = math.hypot(dx, dy) or 1.0
+            ux, uy = dx / n, dy / n
+            bh = mm(b.get("h_mm", 12)) / 2
+            bw = mm(b.get("w_mm", 30)) / 2
+            tx, ty = rect_boundary(bx, by, bw, bh, ux, uy)
+            ah = mm(a.get("h_mm", 12)) / 2
+            aw = mm(a.get("w_mm", 30)) / 2
+            sx, sy = rect_boundary(ax, ay, aw, ah, -ux, -uy)
+        # direction at the target (used for arrowhead)
+        dx, dy = tx - sx, ty - sy
         n = math.hypot(dx, dy) or 1.0
         ux, uy = dx / n, dy / n
-        bh = mm(b.get("h_mm", 12)) / 2
-        bw = mm(b.get("w_mm", 30)) / 2
-        tx, ty = rect_boundary(bx, by, bw, bh, ux, uy)
-        ah = mm(a.get("h_mm", 12)) / 2
-        aw = mm(a.get("w_mm", 30)) / 2
-        sx, sy = rect_boundary(ax, ay, aw, ah, -ux, -uy)
         dashattr = f' stroke-dasharray="{esc(dash)}"' if dash else ""
         src = esc(ed.get("source", ""))
         if sty.get("curve") == "back":
@@ -283,9 +395,21 @@ def build_svg(spec):
         if kind == "decision" and "shape" not in e:
             shape = "diamond"
         step_no = e.get("step_number")
+        step_suffix = e.get("step_suffix", "")
         label = e.get("label", e["id"])
-        display = f"{step_no}. {label}" if step_no else label
+        disp_no = f"{step_no}{step_suffix}" if step_no else ""
+        display = f"{disp_no}. {label}" if disp_no else label
+        bar_node = kind in ("fork", "join")
         params = e.get("params", [])
+        # data encoding: value -> fill color via a color scale
+        val = e.get("value")
+        cs = e.get("color_scale")
+        if isinstance(val, (int, float)) and isinstance(cs, dict) \
+                and "min" in cs and "max" in cs:
+            span = (cs["max"] - cs["min"]) or 1.0
+            t = (val - cs["min"]) / span
+            fill = _lerp_color(cs.get("low", "#ffffff"),
+                               cs.get("high", "#d62728"), t)
         # main body
         if shape in ("circle", "ellipse"):
             A(f'    <ellipse cx="{x + w/2:.1f}" cy="{y + h/2:.1f}" '
@@ -316,12 +440,46 @@ def build_svg(spec):
             A(f'    <rect x="{x+2:.1f}" y="{y+2:.1f}" width="{w-4:.1f}" '
               f'height="{h-4:.1f}" rx="{max(rx-1,0):.1f}" fill="none" '
               f'stroke="{esc(stroke)}" stroke-width="0.6" data-source="{src}"/>')
+        elif bar_node:
+            A(f'    <rect x="{x:.1f}" y="{y + h/2 - mm(1.4):.1f}" width="{w:.1f}" '
+              f'height="{mm(2.8):.1f}" fill="#334155" stroke="none" '
+              f'data-source="{src}" data-kind="{esc(kind)}"/>')
         else:
             rx = mm(e.get("corner_r_mm", 2.5)) if shape == "rounded_rect" else 0
             A(f'    <rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h:.1f}" '
               f'rx="{rx:.1f}" fill="{esc(fill)}" stroke="{esc(stroke)}" '
               f'stroke-width="1.1" data-source="{src}" '
               f'data-role="{esc(e.get("role",""))}" data-kind="{esc(kind)}"/>')
+        # fork/join: label below the bar, no step badge / params / ports
+        if bar_node:
+            if label and label != e["id"]:
+                A(f'    <text x="{x + w/2:.1f}" y="{y + h/2 + base + 1:.1f}" '
+                  f'text-anchor="middle" font-size="{base*0.72:.1f}" '
+                  f'fill="#334155" data-source="{src}">{esc(label)}</text>')
+            continue
+        # ports (interfaces) — labeled circles on the boundary
+        ports = e.get("ports", []) or []
+        if ports:
+            by_side = {}
+            for p in ports:
+                side = _SIDES.get((p.get("side") if isinstance(p, dict)
+                                   else str(p))[:1], "right")
+                pid = p.get("id", "") if isinstance(p, dict) else ""
+                plabel = p.get("label", "") if isinstance(p, dict) else ""
+                by_side.setdefault(side, []).append((pid, plabel))
+            for side, plist in by_side.items():
+                n = len(plist)
+                for i, (pid, plabel) in enumerate(plist):
+                    px, py = _port_position(x, y, w, h, side, i, n)
+                    A(f'    <circle cx="{px:.1f}" cy="{py:.1f}" r="{mm(1.5):.1f}" '
+                      f'fill="white" stroke="{esc(stroke)}" stroke-width="0.8" '
+                      f'data-source="{src}" data-port="{esc(pid)}"/>')
+                    if plabel:
+                        ox = mm(2.5) if side == "left" else (-mm(2.5) if side == "right" else 0)
+                        oy = (-mm(2.5) if side == "top" else mm(2.5) if side == "bottom" else 0)
+                        A(f'    <text x="{px+ox:.1f}" y="{py+oy:.1f}" '
+                          f'font-size="{base*0.62:.1f}" fill="#555" '
+                          f'data-source="{src}">{esc(plabel)}</text>')
         # step-number badge (flowchart)
         if step_no:
             bx, by = x + mm(2.6), y + h / 2
@@ -425,6 +583,10 @@ def validate_spec(spec):
     if dup:
         warns.append(f"duplicate entity ids: {sorted(dup)}")
     idset = set(i for i in ids if i is not None)
+    ports_by_entity = {}
+    for e in ents:
+        pids = {p.get("id") for p in (e.get("ports") or []) if isinstance(p, dict)}
+        ports_by_entity[e["id"]] = pids
     for i, ed in enumerate(edges):
         if ed.get("from") not in idset or ed.get("to") not in idset:
             warns.append(f"edge[{i}] references unknown entity "
@@ -437,6 +599,13 @@ def validate_spec(spec):
         if ed.get("from") == ed.get("to"):
             warns.append(f"edge[{i}] is a self-loop ('{ed.get('from')}') "
                          "— check the flow direction")
+        for key in ("from_port", "to_port"):
+            ref = ed.get(key)
+            if ref:
+                host = ed.get("from" if key == "from_port" else "to")
+                if ref not in ports_by_entity.get(host, set()):
+                    warns.append(f"edge[{i}] {key} '{ref}' not found on "
+                                 f"entity '{host}'")
         if (ed.get("type") in ("sequence", "next")):
             fa, ta = ents_by_id.get(ed["from"]), ents_by_id.get(ed["to"])
             if fa and ta and fa.get("step_number") and ta.get("step_number") \
@@ -448,26 +617,33 @@ def validate_spec(spec):
             warns.append(f"edge[{i}] missing 'source'")
     steps = {}
     for i, e in enumerate(ents):
-        if not e.get("label"):
+        if not e.get("label") and e.get("kind") not in ("fork", "join"):
             warns.append(f"entity[{i}] '{e.get('id')}' missing 'label'")
         if not e.get("source"):
             warns.append(f"entity[{i}] '{e.get('id')}' missing 'source'")
         if e.get("kind") == "step" and not e.get("step_number"):
             warns.append(f"entity[{i}] '{e.get('id')}' is a step without "
                          "'step_number'")
-        if e.get("step_number"):
-            n = e["step_number"]
-            if n in steps:
-                warns.append(f"duplicate step_number {n}: entities "
-                             f"'{steps[n]}' and '{e.get('id')}'")
+        if e.get("step_number") is not None:
+            key = (e["step_number"], e.get("step_suffix", ""))
+            if key in steps:
+                warns.append(f"duplicate step_number "
+                             f"{key[0]}{key[1] or ''}: entities "
+                             f"'{steps[key]}' and '{e.get('id')}'")
             else:
-                steps[n] = e.get("id")
+                steps[key] = e.get("id")
+        if isinstance(e.get("value"), (int, float)) and not e.get("color_scale"):
+            warns.append(f"entity '{e['id']}' has 'value' but no 'color_scale' "
+                         "(value won't encode into color)")
     # flow semantics: decision needs branches, end/termination has no outflow,
-    # waste must end at a waste/end sink (no dangling discharge)
+    # fork/join need >=2 branches, waste must end at a waste/end sink
     outdeg = {}
+    indeg = {}
     for ed in edges:
         if ed.get("from"):
             outdeg[ed["from"]] = outdeg.get(ed["from"], 0) + 1
+        if ed.get("to"):
+            indeg[ed["to"]] = indeg.get(ed["to"], 0) + 1
     for e in ents:
         k = e.get("kind")
         if k == "decision" and outdeg.get(e["id"], 0) < 2:
@@ -475,12 +651,68 @@ def validate_spec(spec):
                          "branches")
         if k in ("end", "termination") and outdeg.get(e["id"], 0) > 0:
             warns.append(f"{k} node '{e['id']}' should have no outgoing flow")
+        if k == "fork" and outdeg.get(e["id"], 0) < 2:
+            warns.append(f"fork '{e['id']}' should have >=2 outgoing branches")
+        if k == "join" and indeg.get(e["id"], 0) < 2:
+            warns.append(f"join '{e['id']}' should have >=2 incoming branches")
     for i, ed in enumerate(edges):
         if ed.get("type") in ("waste", "discharge"):
             t = ents_by_id.get(ed.get("to"))
             if t and t.get("kind") not in ("waste", "end", "termination"):
                 warns.append(f"edge[{i}] {ed['type']} should point to a "
                              "waste/end sink, not a regular component")
+    # group validation: assembly hierarchy + stage dependency
+    groups = spec.get("groups", [])
+    gids = {g.get("id") for g in groups if g.get("id")}
+    gby_id = {g["id"]: g for g in groups if g.get("id")}
+    for i, g in enumerate(groups):
+        gid = g.get("id")
+        if gid is None:
+            warns.append(f"group[{i}] missing 'id'")
+            continue
+        for m in (g.get("members") or []):
+            if m not in idset and m not in gids:
+                warns.append(f"group '{gid}' member '{m}' is neither an entity "
+                             "nor a group")
+        par = g.get("parent")
+        if par:
+            if par not in gids:
+                warns.append(f"group '{gid}' parent '{par}' not found")
+            else:
+                seen = {gid}
+                cur = par
+                while cur in gby_id and cur not in seen:
+                    seen.add(cur)
+                    cur = gby_id[cur].get("parent")
+                if cur in seen:
+                    warns.append(f"group '{gid}' has a parent cycle")
+        if g.get("kind") == "stage":
+            for d in (g.get("depends_on") or []):
+                if d not in gids:
+                    warns.append(f"stage '{gid}' depends_on unknown stage '{d}'")
+    # stage depends_on cycle detection (DFS)
+    dep_edges = {gid: [d for d in g.get("depends_on") or [] if d in gids]
+                 for gid, g in gby_id.items()}
+    color = {}
+
+    def _dep_dfs(u):
+        color[u] = 1
+        for v in dep_edges.get(u, []):
+            if color.get(v, 0) == 1:
+                return [u, v]
+            if color.get(v, 0) == 0:
+                cyc = _dep_dfs(v)
+                if cyc:
+                    return cyc
+        color[u] = 2
+        return None
+
+    for u in gids:
+        if color.get(u, 0) == 0:
+            cyc = _dep_dfs(u)
+            if cyc:
+                warns.append(f"stage depends_on cycle: {cyc[0]} -> {cyc[1]}")
+                break
     # legend consistency: every distinct edge type used should appear in legend
     used_types = {ed.get("type") for ed in edges if ed.get("type")}
     legend_types = {it.get("type") for it in (spec.get("legend") or {}).get("items", [])}
@@ -506,12 +738,22 @@ def build_data_map(spec):
                "ellipse": "node (ellipse)"}.get(shape, "component box")
         if e.get("step_number"):
             enc = f"numbered step {e['step_number']}"
+            if e.get("step_suffix"):
+                enc += e["step_suffix"]
+        if kind in ("fork", "join"):
+            enc = f"parallel {kind} bar"
+        if isinstance(e.get("value"), (int, float)) and e.get("color_scale"):
+            enc += f"; fill encodes value {e['value']:g}"
         glyphs.append({"id": f"entity-{e['id']}", "kind": "entity",
                        "label": e.get("label", e["id"]),
                        "entity_kind": kind,
                        "shape": shape,
                        "step_number": e.get("step_number"),
+                       "step_suffix": e.get("step_suffix", ""),
                        "params": e.get("params", []),
+                       "ports": [p.get("id") if isinstance(p, dict) else str(p)
+                                 for p in (e.get("ports") or [])],
+                       "value": e.get("value"),
                        "encoding": enc,
                        "source": e.get("source", "")})
     ents_by_id = {e["id"]: e for e in ents}
@@ -525,18 +767,37 @@ def build_data_map(spec):
             enc = "solid arrow (material/sequence flow)"
         else:
             enc = "plain line (undirected)"
+        if isinstance(ed.get("value"), (int, float)) and ed.get("width_scale"):
+            enc += f"; width encodes value {ed['value']:g}"
+        if ed.get("confidence") == "uncertain":
+            enc += "; uncertain (gray dashed)"
         glyphs.append({"id": f"edge-{i}", "kind": "edge",
                        "from": ed.get("from"), "to": ed.get("to"),
+                       "from_port": ed.get("from_port"),
+                       "to_port": ed.get("to_port"),
                        "type": ed.get("type", "undirected"),
                        "label": ed.get("label", ""),
+                       "confidence": ed.get("confidence", "certain"),
+                       "value": ed.get("value"),
                        "encoding": enc,
                        "source": ed.get("source", "")})
     for i, g in enumerate(spec.get("groups", [])):
+        gkind = g.get("kind", "stage")
+        enc = {"stage": "stage/container (technical route)",
+               "assembly": "assembly unit (part containment)",
+               "unit": "assembly unit (part containment)"}.get(
+            gkind, f"container ({gkind})")
         glyphs.append({"id": f"group-{i}", "kind": "group",
                        "label": g.get("label", g.get("id", "")),
-                       "stage_kind": g.get("kind", "stage"),
+                       "group_kind": gkind,
+                       "goal": g.get("goal", ""),
+                       "inputs": g.get("inputs", []),
+                       "outputs": g.get("outputs", []),
+                       "methods": g.get("methods", []),
+                       "depends_on": g.get("depends_on", []),
+                       "parent": g.get("parent", ""),
                        "members": g.get("members", []),
-                       "encoding": f"stage/container ({g.get('kind', 'stage')})",
+                       "encoding": enc,
                        "source": g.get("source", "")})
     source_index = {}
     for g in glyphs:

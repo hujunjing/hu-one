@@ -30,14 +30,18 @@ Read the actual material files (paper methods, apparatus list, process
 description, research plan). Extract, verbatim where possible:
 - **components / units** — each apparatus part with its name, quantity,
   interface (which port connects to what), and parameters (flow rate,
-  temperature, volume, pressure, concentration…) with source;
+  temperature, volume, pressure, concentration…) with source; keep any
+  part→subunit→assembly containment hierarchy from the material;
 - **connections** — the material/energy/information flow, direction, line type
   (see `references/connection-grammar.md`): solid material, dashed energy,
   dotted information/control, curved reflux/recycle, waste/discharge;
 - **steps** — operation sequence: number them 1..N exactly as the text orders
-  them, keep branches/loops/per termination conditions;
-- **stages & milestones** — for technical routes: stage goal, input/output,
-  dependency, milestone within each stage;
+  them, keep branches/loops/per termination conditions (decision diamonds,
+  end/termination nodes); parallel branches get `fork`/`join` + `step_suffix`;
+- **stages & milestones** — for technical routes: stage goal, method, input/
+  output, dependency, milestone within each stage;
+- **data encoding** — any value the text maps to color/size/linewidth (flow
+  rate, temperature, pressure…) plus its scale and source;
 - **uncertainty** — what the material does not state (missing direction,
   ambiguous part, conflicting numbers).
 
@@ -54,9 +58,16 @@ Write a JSON spec per `references/route-spec-schema.md`. Required discipline:
   exact flow direction; `from` upstream, `to` downstream; reflux/recycle uses
   `reflux`/`recycle` so it renders as a curved back arrow;
 - flow steps set `step_number` 1..N in text order; branches and loops kept as
-  real edges, not merged;
-- stages go in `groups` with `kind: stage`, `goal`, and their `members`
-  (milestones/units inside);
+  real edges, not merged; decisions use `kind: decision` (diamond), end points
+  use `kind: end`/`termination`; parallel branches use `kind: fork`/`join`
+  bars plus `step_suffix` (`3a`/`3b`) on the branch steps;
+- part ports go in `ports` (`id`/`side`/`label`); connect edges to the exact
+  interface with `from_port`/`to_port` so pipes align to ports, not centers;
+- encode data into visuals, not just text: entity `value` + `color_scale`
+  (value → fill color), edge `value` + `width_scale` (value → linewidth);
+- apparatus containment goes in `groups` with `kind: assembly` (or `unit`) and
+  `members`, nested via `parent`; stages go in `groups` with `kind: stage`,
+  `goal`, `methods`, `inputs`/`outputs`, `depends_on` and their `members`;
 - `legend` items map one-to-one to the flow types actually used.
 
 ## 4. Verify before drawing
