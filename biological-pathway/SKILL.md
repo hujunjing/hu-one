@@ -43,9 +43,17 @@ possible:
 Write a JSON spec per `references/pathway-spec-schema.md`. Required discipline:
 - every entity carries `kind` (`gene`/`protein`/`complex`/`family`/`cell`/
   `compartment`/`ligand`/`receptor`/`rna`/`metabolite`), `source`, and a
-  `label` spelled as in the source; genes/RNA set `italic: true`;
+  `label` spelled as in the source; genes/RNA set `italic: true`; synonyms/old
+  names go in `aliases` (rendered as "aka: …" and kept in the data map), never
+  as duplicate nodes; `complex` renders as a double-border box and `family` as
+  a dashed box, so do not reuse `protein` for them;
 - every edge carries `type` (from the interaction grammar), `source`, and the
   exact directional verb; `from`/`to` follow the pathway direction;
+- encode data into visuals, not just text: entity `value` + `color_scale`
+  (fill = expression/significance heat), `value` + `size_scale` (node size),
+  edge `value` + `width_scale` (linewidth = strength); give each value a
+  `value_source` (defaults to the entity/edge `source`) — the legend
+  auto-appends the color/width scale so it always matches the figure;
 - compartments go in `groups` with `kind` (`extracellular`/`membrane`/
   `cytoplasm`/`nucleus`/`organelle`) and their `members`; cross-membrane
   receptors sit on the membrane, not inside it;

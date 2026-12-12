@@ -16,8 +16,9 @@
 
 ## 同义名 / 旧名 / 别名
 
-- 一个实体只用一个 `id`；同义名/旧名写进 `label` 或 `notes`，不重复建节点；
-- 例：`id: "tnf"`，`label: "TNF-α (TNF, cachectin)"`，`source: 材料X`。
+- 一个实体只用一个 `id`；同义名/旧名写进 **`aliases: [...]`**（渲染为节点下
+  「aka: …」小字，并进 `data-map`），不重复建节点；
+- 例：`id: "tnf"`，`label: "TNF-α"`，`aliases: ["TNF", "cachectin"]`，`source: 材料X`。
 - 家族成员与复合物不混：`IKK 复合物 (complex)` ≠ `IKKα/IKKβ (protein)`
   ≠ `IKBKB (gene)`。
 
@@ -27,8 +28,8 @@
 |-|-|-|
 | `gene` / `rna` / `mrna` | *IL6*, *TNF* | 斜体 |
 | `protein` | TNF-α, NF-κB p65 | 正体 |
-| `complex` | IKK 复合物, NF-κB 二聚体 | 正体，可标「complex」 |
-| `family` | TNF 家族, Bcl-2 家族 | 正体 |
+| `complex` | IKK 复合物, NF-κB 二聚体 | 正体，**双边框**（区分复合物） |
+| `family` | TNF 家族, Bcl-2 家族 | 正体，**虚线框**（区分家族） |
 | `cell` | 巨噬细胞, T 细胞 | 正体 |
 | `ligand` / `receptor` | TNF-α / TNFR1 | 正体，受体画在膜上 |
 | `transcription_factor` | NF-κB, STAT3 | 正体，在核内发挥作用 |
@@ -37,8 +38,9 @@
 | `compartment`（用 `groups` 表达） | 胞外/膜/胞质/核 | 区室框 |
 
 > 脚本会据 `kind` 做区室一致性校验：`receptor` 须在 `membrane` 组、`ligand` 须在
-> `extracellular` 组、`transcription_factor`/`gene` 须在 `nucleus` 组（仅当对应区室
-> 存在时）。`gene`/`rna`/`mrna` 显式 `italic:false` 会告警。
+> `extracellular` 组、`gene`/`rna`/`mrna` 须在 `nucleus` 组（仅当对应区室存在时）；
+> `transcription_factor` 在 `cytoplasm`（失活态）或 `nucleus`（活化态）均可，只在它
+> 落入胞外/膜/细胞器时告警。`gene`/`rna`/`mrna` 显式 `italic:false` 会告警。
 
 ## 权威命名与来源
 

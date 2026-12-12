@@ -2,10 +2,15 @@
 
 A Claude/DeepSeek-style **Skill** that turns biological mechanism/pathway
 material into a traceable, editable, export-ready pathway figure: extract
-entities (gene/protein/complex/cell/compartment) and typed interactions
-(activation/inhibition/phosphorylation/ubiquitination/binding/recruitment/
-transport/cleavage), place them in cellular compartments, and render a layered
-SVG + 300-dpi PNG + vector PDF with a glyph-to-source data map.
+entities (gene/protein/**complex**/family/cell/compartment, with complex
+double-border and family dashed shapes, synonyms/old names via `aliases`) and
+typed interactions (activation/inhibition/phosphorylation/ubiquitination/
+binding/recruitment/transport/cleavage), place them in cellular compartments,
+encode values into color/size/linewidth (`color_scale`/`size_scale`/
+`width_scale`, each value carrying a `value_source`), and render a layered
+SVG + 300-dpi PNG + vector PDF with a glyph-to-source data map. The legend is
+auto-completed with the data-encoding scale and an "uncertain (gray dashed)"
+entry so it always matches the figure.
 
 ## File layout
 
@@ -33,10 +38,13 @@ for Chinese labels (auto-discovered; falls back to DejaVu Sans).
 python3 scripts/make_pathway.py spec.json --out-dir out --name figure03
 ```
 
-Outputs: `figure03.svg` (editable, layered, `data-source`/`data-kind`),
+Outputs: `figure03.svg` (editable, layered, `data-source`/`data-kind`, complex
+double-border / family dashed / aliases "aka:" line / value-encoded fill+size+
+width, legend auto-completed with the encoding scale + uncertainty),
 `figure03.png` (300 dpi), `figure03.pdf` (vector, selectable text),
-`figure03.spec.json`, `figure03.data-map.json` (glyph + `source_index`),
-`figure03.manifest.json` (renderer + export checks + validation warnings).
+`figure03.spec.json`, `figure03.data-map.json` (glyph + `source_index` +
+`value`/`value_source`/encoding), `figure03.manifest.json` (renderer + export
+checks + validation warnings).
 
 Exit codes: `0` ok; `2` bad/missing spec; `3` PNG/PDF export failed (SVG kept).
 

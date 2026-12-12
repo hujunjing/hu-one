@@ -89,6 +89,15 @@ def pt(v):
     return float(v) * 96.0 / 72.0
 
 
+def _lerp_color(c1, c2, t):
+    """Linear interpolation between two '#rrggbb' colors at t in [0,1]."""
+    t = max(0.0, min(1.0, t))
+    a = tuple(int(c1[i:i + 2], 16) for i in (1, 3, 5))
+    b = tuple(int(c2[i:i + 2], 16) for i in (1, 3, 5))
+    rgb = tuple(round(a[i] + (b[i] - a[i]) * t) for i in range(3))
+    return f"#{rgb[0]:02x}{rgb[1]:02x}{rgb[2]:02x}"
+
+
 def rect_boundary(cx, cy, hw, hh, dx, dy):
     """Point on the rectangle boundary from (cx,cy) along direction (dx,dy)."""
     if abs(dx) < 1e-9 and abs(dy) < 1e-9:
@@ -175,8 +184,12 @@ def auto_layout(spec):
         y = margin
         for eid in members:
             e = ents_by_id[eid]
-            e.setdefault("x_mm", margin + k * 46.0)
-            e.setdefault("y_mm", y)
+            if e.get("x_mm") is None or (isinstance(e.get("x_mm"), float)
+                                         and not math.isfinite(e["x_mm"])):
+                e["x_mm"] = margin + k * 46.0
+            if e.get("y_mm") is None or (isinstance(e.get("y_mm"), float)
+                                         and not math.isfinite(e["y_mm"])):
+                e["y_mm"] = y
             y += e["h_mm"] + gap_y
     width = max((e.get("x_mm", 0) + e.get("w_mm", 30) for e in ents), default=30)
     height = max((e.get("y_mm", 0) + e.get("h_mm", 12) for e in ents), default=20)
@@ -187,7 +200,26 @@ def auto_layout(spec):
 def normalize_spec(spec):
     _mark_feedback_edges(spec)
     ents_by_id = {e["id"]: e for e in spec.get("entities", [])}
-    if any(("x_mm" not in e) or ("y_mm" not in e) for e in ents_by_id.values()):
+    # data encoding: value -> node size (scale box dims before auto-layout so
+    # the layout accounts for the enlarged/shrunken nodes)
+    for e in ents_by_id.values():
+        val = e.get("value")
+        ss = e.get("size_scale")
+        if isinstance(val, (int, float)) and isinstance(ss, dict) \
+                and "min" in ss and "max" in ss:
+            span = (ss["max"] - ss["min"]) or 1.0
+            t = (val - ss["min"]) / span
+            lo = ss.get("min_scale", 0.7)
+            hi = ss.get("max_scale", 1.5)
+            f = lo + t * (hi - lo)
+            e["w_mm"] = round(e.get("w_mm", 30) * f, 2)
+            e["h_mm"] = round(e.get("h_mm", 12) * f, 2)
+
+    def _bad(v):
+        return v is None or (isinstance(v, float) and not math.isfinite(v))
+
+    if any(_bad(e.get("x_mm")) or _bad(e.get("y_mm"))
+           for e in ents_by_id.values()):
         auto_layout(spec)
 
 
@@ -273,6 +305,17 @@ def build_svg(spec):
         color = ed.get("color", sty.get("color", "#666666"))
         dash = ed.get("dash", sty.get("dash"))
         sw = ed.get("stroke_width", sty.get("stroke_width", 1.6))
+        # data encoding: value -> stroke width via a width scale (strength/
+        # confidence/evidence)
+        val = ed.get("value")
+        ws = ed.get("width_scale")
+        if isinstance(val, (int, float)) and isinstance(ws, dict) \
+                and "min" in ws and "max" in ws:
+            span = (ws["max"] - ws["min"]) or 1.0
+            t = (val - ws["min"]) / span
+            wmin = ws.get("min_w", 0.6)
+            wmax = ws.get("max_w", 3.0)
+            sw = round(wmin + t * (wmax - wmin), 2)
         ax = mm(a.get("x_mm")) + mm(a.get("w_mm", 30)) / 2
         ay = mm(a.get("y_mm")) + mm(a.get("h_mm", 12)) / 2
         bx = mm(b.get("x_mm")) + mm(b.get("w_mm", 30)) / 2
@@ -357,6 +400,16 @@ def build_svg(spec):
         src = esc(e.get("source", ""))
         shape = e.get("shape", "rounded_rect")
         kind = e.get("kind", e.get("role", "protein"))
+        # data encoding: value -> fill color via a color scale (expression/
+        # significance/confidence heat)
+        val = e.get("value")
+        cs = e.get("color_scale")
+        if isinstance(val, (int, float)) and isinstance(cs, dict) \
+                and "min" in cs and "max" in cs:
+            span = (cs["max"] - cs["min"]) or 1.0
+            t = (val - cs["min"]) / span
+            fill = _lerp_color(cs.get("low", "#ffffff"),
+                               cs.get("high", "#d62728"), t)
         # genes/RNA conventionally italic; proteins upright (naming rule)
         italic = bool(e.get("italic", kind in ("gene", "rna", "mrna")))
         fstyle = ' font-style="italic"' if italic else ""
@@ -367,14 +420,28 @@ def build_svg(spec):
               f'data-role="{esc(e.get("role",""))}" data-kind="{esc(kind)}"/>')
         else:
             rx = mm(e.get("corner_r_mm", 2.5)) if shape == "rounded_rect" else 0
+            bdash = ' stroke-dasharray="2,2"' if kind == "family" else ""
             A(f'    <rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h:.1f}" '
               f'rx="{rx:.1f}" fill="{esc(fill)}" stroke="{esc(stroke)}" '
-              f'stroke-width="1.1" data-source="{src}" '
+              f'stroke-width="1.1"{bdash} data-source="{src}" '
               f'data-role="{esc(e.get("role",""))}" data-kind="{esc(kind)}"/>')
+            # complex = double border (distinct group shape), family = dashed
+            if kind == "complex":
+                A(f'    <rect x="{x+2:.1f}" y="{y+2:.1f}" width="{w-4:.1f}" '
+                  f'height="{h-4:.1f}" rx="{max(rx-1,0):.1f}" fill="none" '
+                  f'stroke="{esc(stroke)}" stroke-width="0.6" '
+                  f'data-source="{src}" data-kind="{esc(kind)}"/>')
         A(f'    <text x="{x + w/2:.1f}" y="{y + h/2 + base*0.32:.1f}" '
           f'text-anchor="middle" dominant-baseline="middle"{fstyle} '
           f'data-source="{src}">'
           f'{esc(e.get("label", e["id"]))}</text>')
+        # synonyms / old names: render a small "aka:" line below the label
+        aliases = e.get("aliases", []) or []
+        if aliases:
+            aka = ", ".join(str(a) for a in aliases)
+            A(f'    <text x="{x + w/2:.1f}" y="{y + h/2 + base*1.28:.1f}" '
+              f'text-anchor="middle" font-size="{base*0.68:.1f}" fill="#666" '
+              f'data-source="{src}">aka: {esc(aka)}</text>')
     A('  </g>')
 
     # legend
@@ -382,7 +449,29 @@ def build_svg(spec):
         lx, ly = mm(legend.get("x_mm", 5)), mm(legend.get("y_mm", 5))
         items = legend.get("items", [])
         lw = mm(legend.get("w_mm", 34))
-        lh = mm(6 + 7 * len(items))
+        edges_all = spec.get("edges", [])
+        color_scales = [e for e in ents
+                        if isinstance(e.get("value"), (int, float))
+                        and isinstance(e.get("color_scale"), dict)]
+        size_scales = [e for e in ents
+                       if isinstance(e.get("value"), (int, float))
+                       and isinstance(e.get("size_scale"), dict)]
+        width_scales = [ed for ed in edges_all
+                        if isinstance(ed.get("value"), (int, float))
+                        and isinstance(ed.get("width_scale"), dict)]
+        uncertain_edges = [ed for ed in edges_all
+                           if ed.get("confidence") == "uncertain"]
+        n_scale = (1 if (color_scales or size_scales or width_scales
+                         or uncertain_edges) else 0)
+        if color_scales:
+            n_scale += 1
+        if size_scales:
+            n_scale += 1
+        if width_scales:
+            n_scale += 1
+        if uncertain_edges:
+            n_scale += 1
+        lh = mm(6 + 7 * len(items) + 4.8 * n_scale)
         A('  <g id="layer-legend">')
         A(f'    <rect x="{lx:.1f}" y="{ly:.1f}" width="{lw:.1f}" height="{lh:.1f}" '
           f'fill="white" stroke="#bbb" stroke-width="0.6"/>')
@@ -401,6 +490,10 @@ def build_svg(spec):
             elif sty.get("bar"):
                 A(f'    <line x1="{lx+11:.1f}" y1="{iy-2.2:.1f}" x2="{lx+11:.1f}" '
                   f'y2="{iy+2.2:.1f}" stroke="{esc(color)}" stroke-width="1.4"/>')
+            if sty.get("double"):
+                A(f'    <line x1="{lx + 3:.1f}" y1="{iy + 2.6:.1f}" '
+                  f'x2="{lx + 11:.1f}" y2="{iy + 2.6:.1f}" stroke="{esc(color)}" '
+                  f'stroke-width="1.1"{dashattr}/>')
             if sty.get("marker"):
                 A(f'    <text x="{lx+8:.1f}" y="{iy-2:.1f}" text-anchor="middle" '
                   f'font-size="{base*0.7:.1f}" fill="{esc(color)}">'
@@ -408,6 +501,41 @@ def build_svg(spec):
             A(f'    <text x="{lx + 14:.1f}" y="{iy + 2.5:.1f}" '
               f'font-size="{base*0.85:.1f}" fill="#333">{esc(it.get("label",""))}</text>')
             iy += mm(7)
+        # data-encoding scale annotation: keep the legend consistent with the
+        # actual fill color / node size / line width used in the figure
+        if color_scales or size_scales or width_scales:
+            iy += mm(2)
+            A(f'    <text x="{lx + 3:.1f}" y="{iy:.1f}" font-size="{base*0.72:.1f}" '
+              f'font-weight="bold" fill="#555">数据编码</text>')
+            iy += mm(3.8)
+        if color_scales:
+            cs = color_scales[0]["color_scale"]
+            A(f'    <defs><linearGradient id="scaleGrad" x1="0" y1="0" x2="1" y2="0">'
+              f'<stop offset="0" stop-color="{esc(cs.get("low", "#ffffff"))}"/>'
+              f'<stop offset="1" stop-color="{esc(cs.get("high", "#d62728"))}"/>'
+              f'</linearGradient></defs>')
+            A(f'    <rect x="{lx + 3:.1f}" y="{iy - 2:.1f}" width="{mm(16):.1f}" '
+              f'height="{mm(2.4):.1f}" fill="url(#scaleGrad)" stroke="#999" '
+              f'stroke-width="0.4"/>')
+            A(f'    <text x="{lx + 22:.1f}" y="{iy:.1f}" '
+              f'font-size="{base*0.72:.1f}" fill="#555">填充色 '
+              f'{cs.get("min", "")}→{cs.get("max", "")}</text>')
+            iy += mm(4)
+        if size_scales:
+            A(f'    <text x="{lx + 3:.1f}" y="{iy:.1f}" '
+              f'font-size="{base*0.72:.1f}" fill="#555">节点大小 ∝ value（data-map）</text>')
+            iy += mm(3.6)
+        if width_scales:
+            A(f'    <text x="{lx + 3:.1f}" y="{iy:.1f}" '
+              f'font-size="{base*0.72:.1f}" fill="#555">线宽 ∝ value（data-map）</text>')
+            iy += mm(3.6)
+        if uncertain_edges:
+            A(f'    <line x1="{lx + 3:.1f}" y1="{iy - 1:.1f}" x2="{lx + 11:.1f}" '
+              f'y2="{iy - 1:.1f}" stroke="#999999" stroke-width="1.4" '
+              f'stroke-dasharray="2,3"/>')
+            A(f'    <text x="{lx + 14:.1f}" y="{iy:.1f}" '
+              f'font-size="{base*0.72:.1f}" fill="#555">不确定（灰虚线）</text>')
+            iy += mm(3.6)
         A('  </g>')
 
     A('</svg>')
@@ -464,11 +592,18 @@ def validate_spec(spec):
                          "(will render as undirected)")
         if not ed.get("source"):
             warns.append(f"edge[{i}] missing 'source'")
+        if isinstance(ed.get("value"), (int, float)) and not ed.get("width_scale"):
+            warns.append(f"edge[{i}] has 'value' but no 'width_scale' "
+                         "(value won't encode into linewidth)")
     for i, e in enumerate(ents):
         if not e.get("label"):
             warns.append(f"entity[{i}] '{e.get('id')}' missing 'label'")
         if not e.get("source"):
             warns.append(f"entity[{i}] '{e.get('id')}' missing 'source'")
+        if isinstance(e.get("value"), (int, float)) \
+                and not (e.get("color_scale") or e.get("size_scale")):
+            warns.append(f"entity[{i}] '{e.get('id')}' has 'value' but no "
+                         "'color_scale'/'size_scale' (value won't encode)")
         kind = e.get("kind", e.get("role", ""))
         if kind and kind not in ("gene", "protein", "complex", "family",
                                  "cell", "compartment", "rna", "mrna",
@@ -484,6 +619,10 @@ def validate_spec(spec):
     groups = spec.get("groups", []) or []
     group_kinds = {g["kind"]: set(g.get("members", [])) for g in groups
                    if g.get("kind")}
+    entity_group = {}
+    for g in groups:
+        for m in (g.get("members") or []):
+            entity_group.setdefault(m, g.get("kind"))
     for i, e in enumerate(ents):
         kind = e.get("kind", "")
         eid = e["id"]
@@ -495,15 +634,40 @@ def validate_spec(spec):
                 and eid not in group_kinds["extracellular"]:
             warns.append(f"ligand '{eid}' is not inside the 'extracellular' "
                          "compartment")
-        if kind in ("gene", "rna", "mrna", "transcription_factor") \
+        if kind in ("gene", "rna", "mrna") \
                 and "nucleus" in group_kinds and eid not in group_kinds["nucleus"]:
             warns.append(f"{kind} '{eid}' is not inside the 'nucleus' compartment")
-    # legend consistency: every distinct edge type used should appear in legend
+        if kind == "transcription_factor":
+            gk = entity_group.get(eid)
+            if gk and gk not in ("nucleus", "cytoplasm"):
+                warns.append(f"transcription_factor '{eid}' is in '{gk}' — "
+                             "should be cytoplasm (inactive) or nucleus (active)")
+    # legend consistency: every distinct edge type used should appear in legend,
+    # and any custom edge color/dash must match the legend's entry for that type
     used_types = {ed.get("type") for ed in edges if ed.get("type")}
-    legend_types = {it.get("type") for it in (spec.get("legend") or {}).get("items", [])}
+    legend_items = (spec.get("legend") or {}).get("items", [])
+    legend_types = {it.get("type") for it in legend_items}
     missing = used_types - legend_types
     if missing and len(used_types) > 1:
         warns.append(f"legend missing interaction type(s): {sorted(missing)}")
+    legend_by_type = {it.get("type"): it for it in legend_items if it.get("type")}
+    for i, ed in enumerate(edges):
+        t = ed.get("type")
+        if not t or ed.get("confidence") == "uncertain":
+            continue
+        sty = EDGE_STYLES.get(t, EDGE_STYLES["undirected"])
+        e_color = ed.get("color") or sty.get("color", "#666666")
+        e_dash = ed.get("dash") or sty.get("dash")
+        it = legend_by_type.get(t)
+        if it is not None:
+            l_color = it.get("color") or sty.get("color", "#666666")
+            l_dash = it.get("dash") or sty.get("dash")
+            if e_color != l_color:
+                warns.append(f"edge[{i}] type '{t}' uses color {e_color} but "
+                             f"the legend shows {l_color}")
+            if e_dash != l_dash:
+                warns.append(f"edge[{i}] type '{t}' uses dash '{e_dash}' but "
+                             f"the legend shows '{l_dash}'")
     if not ents and not edges:
         warns.append("spec has no entities/edges")
     return warns
@@ -517,14 +681,25 @@ def build_data_map(spec):
     for e in ents:
         kind = e.get("kind", e.get("role", "protein"))
         italic = bool(e.get("italic", kind in ("gene", "rna", "mrna")))
+        enc = "node box; italic gene/RNA name" if italic \
+            else ("double-border complex" if kind == "complex"
+                  else "dashed family box" if kind == "family"
+                  else "node box (protein/cell)")
+        if isinstance(e.get("value"), (int, float)):
+            if e.get("color_scale"):
+                enc += f"; fill encodes value {e['value']:g}"
+            if e.get("size_scale"):
+                enc += f"; size encodes value {e['value']:g}"
         glyphs.append({"id": f"entity-{e['id']}", "kind": "entity",
                        "label": e.get("label", e["id"]),
+                       "aliases": e.get("aliases", []),
                        "entity_kind": kind,
                        "role": e.get("role", ""),
                        "shape": e.get("shape", "rounded_rect"),
                        "italic": italic,
-                       "encoding": ("node box; italic gene/RNA name" if italic
-                                    else "node box (protein/complex/cell)"),
+                       "value": e.get("value"),
+                       "value_source": e.get("value_source", e.get("source", "")),
+                       "encoding": enc,
                        "source": e.get("source", "")})
     ents_by_id = {e["id"]: e for e in ents}
     for i, ed in enumerate(spec.get("edges", [])):
@@ -543,12 +718,16 @@ def build_data_map(spec):
             enc = "curved feedback " + enc
         if ed.get("confidence") == "uncertain":
             enc += " (gray dotted = uncertain)"
+        if isinstance(ed.get("value"), (int, float)) and ed.get("width_scale"):
+            enc += f"; width encodes value {ed['value']:g}"
         glyphs.append({"id": f"edge-{i}", "kind": "edge",
                        "from": ed.get("from"), "to": ed.get("to"),
                        "type": ed.get("type", "undirected"),
                        "label": ed.get("label", ""),
                        "confidence": ed.get("confidence", "certain"),
                        "feedback": bool(ed.get("feedback")),
+                       "value": ed.get("value"),
+                       "value_source": ed.get("value_source", ed.get("source", "")),
                        "encoding": enc,
                        "source": ed.get("source", "")})
     for i, g in enumerate(spec.get("groups", [])):
