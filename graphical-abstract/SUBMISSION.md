@@ -25,20 +25,24 @@
 
 **关键流程（见 `SKILL.md`）**：
 
-1. **读契约**：取 `case_id`、材料路径、图面约束、`output_contract`。
+1. **读契约（硬性第一步）**：取 `case_id`、材料路径、图面约束，并**逐字段记录
+   `output_contract`**（`result.json` 里必须原样出现，不重名、不遗漏）。
 2. **读材料**：抽取「问题/方法/结果/结论」主线 → 面板要点映射；实体（分子/细胞/
-   组织/材料/器件/样本）与层级；关系与方向；数据编码（值+单位+来源）。
-3. **建 spec**：`panels` 按 `order` 1..N 排阅读顺序 + `points` 要点 + `members`；
-   实体 `kind` 定形状 + `value`+`color_scale`/`size_scale` 编码；边 `type`+方向；
-   `encoding.palette` 选色觉安全调色板；`legend`+`colorbar` 与图面一致。
-4. **画前核对**：四要素主线、实体层级/尺度、箭头方向、数值有来源+单位、图例/
-   色阶一致、色觉/灰度安全。
+   组织/材料/器件/样本）与层级；关系与方向；数据编码（值+单位+来源）；**严禁复制
+   Skill 内示例内容**，每个实体/边/数值必须来自实际材料。
+3. **建 spec**：从 Skill 提供的最小骨架填空（不从零写）；`panels` 按 `order` 1..N
+   排阅读顺序 + `points` 要点 + `members`；实体 `kind` 定形状 + 至少一个核心结果
+   `value`+`color_scale`/`size_scale` 编码；边 `type`+方向；`legend`+`colorbar`
+   与图面一致。
+4. **画前逐句核对**：每个实体/边/数值能定位到材料句子（方向不反、数值有单位），
+   四要素齐全、色觉/灰度安全，定位不到就进 `uncertainty` 或图注。
 5. **生成**：`make_abstract.py` 读 spec → 分层可编辑 SVG（`<text>` 可选、
    `data-source`/`data-kind`/`data-panel`）→ 300dpi PNG + 矢量 PDF + `spec.json`
    + **`data-map.json`（glyph↔source 双向 + 值编码）** + `manifest.json`。
-6. **复核**：看 `validation_warnings` 与 PNG，`pdftotext` 验文字可选。
-7. **产出**：`result.json`（`case_id`+全部契约字段+`status`/`sources`/
-   `uncertainty`/`change_record`）。
+6. **复核**：看 `validation_warnings` 与 PNG，`pdftotext` 验文字可选、`pdffonts`
+   验字体嵌入。
+7. **产出**：`result.json`（`case_id`+全部契约字段原样+`status`/`sources`/
+   `uncertainty`/`change_record` 防御性补充）。
 
 **输入/输出**：输入为研究材料 + 图面约束；输出为可编辑源 + 导出件 + 源映射 +
 结构化结果。

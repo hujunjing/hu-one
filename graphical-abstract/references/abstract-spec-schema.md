@@ -3,40 +3,44 @@
 `make_abstract.py` 的输入是一个 JSON spec，是唯一事实来源，`figureNN.spec.json`
 是规范化副本。
 
-## 完整示例
+> **占位示例，禁止复制**：下面的实体名、数值、来源（「实体A」「材料第X页」等）只
+> 演示字段结构与语法。正式解题时**全部内容必须来自实际案例材料**，逐项换成真实
+> 名称与真实来源定位，禁止照抄本示例的任何具体名称或数值。
+
+## 完整示例（占位）
 
 ```json
 {
   "case_id": "case-1",
   "page": {"width_mm": 174, "height_mm": 112, "dpi": 300, "panel_label": "A"},
-  "title": "靶向肿瘤微环境的纳米递送",
+  "title": "示例题目（替换为材料中的真实主题）",
   "subtitle": "问题 → 方法 → 结果 → 结论",
   "encoding": {"palette": "colorblind_safe"},
   "panels": [
-    {"id": "q", "label": "研究问题", "order": 1,
-     "points": ["肿瘤缺氧", "药物难渗透"], "members": ["tumor", "hypoxia"], "source": "§1"},
-    {"id": "m", "label": "方法", "order": 2,
-     "points": ["载药纳米粒"], "members": ["np"], "source": "§2"},
-    {"id": "r", "label": "核心结果", "order": 3,
-     "points": ["渗透 +40%", "抑瘤 78%"], "members": ["drug", "depth"], "source": "§3"},
-    {"id": "c", "label": "结论", "order": 4,
-     "points": ["缺氧响应释放可行"], "members": ["concl"], "source": "§4"}
+    {"id": "q", "kind": "question", "order": 1,
+     "points": ["要点一", "要点二"], "members": ["e1", "e2"], "source": "材料第X页"},
+    {"id": "m", "kind": "method", "order": 2,
+     "points": ["方法要点"], "members": ["e3"], "source": "材料第X页"},
+    {"id": "r", "kind": "result", "order": 3, "focus": true,
+     "points": ["核心结果要点（含数值）"], "members": ["e4", "e5"], "source": "材料第X页"},
+    {"id": "c", "kind": "conclusion", "order": 4,
+     "points": ["结论要点"], "members": ["e6"], "source": "材料第X页"}
   ],
   "entities": [
-    {"id": "tumor", "label": "肿瘤", "kind": "tissue", "value": 0.8,
-     "color_scale": {"min": 0, "max": 1, "low": "#f7fbff", "high": "#08519c"},
-     "value_source": "§1 Fig1B", "source": "§1"},
-    {"id": "np", "label": "纳米粒", "kind": "device", "source": "§2"},
-    {"id": "drug", "label": "药物", "kind": "molecule", "source": "§3"}
+    {"id": "e1", "label": "实体A", "kind": "tissue", "value": 0.8,
+     "color_scale": {"min": 0, "max": 1},
+     "value_source": "材料第X页 图Y", "source": "材料第X页"},
+    {"id": "e3", "label": "实体B", "kind": "device", "source": "材料第X页"},
+    {"id": "e4", "label": "实体C", "kind": "molecule", "source": "材料第X页"}
   ],
   "edges": [
-    {"from": "tumor", "to": "hypoxia", "type": "leads_to", "source": "§1"},
-    {"from": "np", "to": "drug", "type": "flow", "label": "释放", "source": "§2"}
+    {"from": "e1", "to": "e2", "type": "leads_to", "source": "材料第X页"},
+    {"from": "e3", "to": "e4", "type": "flow", "label": "作用", "source": "材料第X页"}
   ],
   "legend": {
     "x_mm": 4, "y_mm": 4, "w_mm": 42,
     "items": [{"label": "因果", "type": "causal"}, {"label": "流向", "type": "flow"}],
-    "colorbar": {"label": "缺氧评分", "min": 0, "max": 1, "unit": "a.u.",
+    "colorbar": {"label": "评分", "min": 0, "max": 1, "unit": "a.u.",
                  "low": "#f7fbff", "high": "#08519c"}
   }
 }
