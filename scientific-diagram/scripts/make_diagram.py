@@ -372,6 +372,8 @@ def build_chart(spec):
           f'{esc(str(cat))}</text>')
         for j, s in enumerate(series):
             v = s["values"][i] if i < len(s["values"]) else 0.0
+            err = (s["errors"][i] if s.get("errors") and i < len(s["errors"])
+                   else None)
             bx = gx + group_w * 0.1 + j * bar_w
             by = y_of(v)
             bh = (mt + plot_h) - by
@@ -379,9 +381,19 @@ def build_chart(spec):
             src = esc(s.get("source", ""))
             A(f'    <rect x="{bx:.1f}" y="{by:.1f}" width="{bar_w:.1f}" '
               f'height="{bh:.1f}" fill="{esc(color)}" data-source="{src}" '
-              f'data-series="{esc(s.get("label",""))}" data-value="{v:g}"/>')
+              f'data-series="{esc(s.get("label",""))}" data-value="{v:g}" '
+              f'data-error="{"" if err is None else f"{err:g}"}" '
+              f'data-error-kind="{esc(s.get("error_kind",""))}" '
+              f'data-n="{s.get("n","")}"/>')
             A(f'    <text x="{bx+bar_w/2:.1f}" y="{by-2:.1f}" text-anchor="middle" '
               f'font-size="{base*0.8:.1f}" fill="#333">{esc(f"{v:g}")}</text>')
+            if err is not None:
+                ey = max(y_of(v + err), mm(2))
+                cx = bx + bar_w / 2
+                A(f'    <line x1="{cx:.1f}" y1="{by:.1f}" x2="{cx:.1f}" y2="{ey:.1f}" '
+                  f'stroke="#333" stroke-width="0.6"/>')
+                A(f'    <line x1="{cx-2:.1f}" y1="{ey:.1f}" x2="{cx+2:.1f}" y2="{ey:.1f}" '
+                  f'stroke="#333" stroke-width="0.6"/>')
     A('  </g>')
 
     if n_ser > 1:
@@ -390,10 +402,13 @@ def build_chart(spec):
         for j, s in enumerate(series):
             color = s.get("color", "#0a8a3a")
             iy = ly + j * mm(5)
+            lab = s.get("label", "")
+            if isinstance(s.get("n"), (int, float)):
+                lab = f"{lab} (n={int(s['n'])})"
             A(f'    <rect x="{lx:.1f}" y="{iy:.1f}" width="{mm(3):.1f}" '
               f'height="{mm(3):.1f}" fill="{esc(color)}"/>')
             A(f'    <text x="{lx+mm(4.5):.1f}" y="{iy+mm(2.5):.1f}" '
-              f'font-size="{base*0.85:.1f}">{esc(s.get("label",""))}</text>')
+              f'font-size="{base*0.85:.1f}">{esc(lab)}</text>')
         A('  </g>')
 
     if page.get("panel_label"):
@@ -427,6 +442,73 @@ def layout_check(spec):
             if a[1] < b[3] and b[1] < a[3] and a[2] < b[4] and b[2] < a[4]:
                 warnings.append(f"entities '{a[0]}' and '{b[0]}' overlap")
     return warnings
+
+
+def validate_spec(spec):
+    """Schema/consistency warnings: dangling edges, duplicate ids, missing
+    source/label, empty figure."""
+    warns = []
+    ents = spec.get("entities", [])
+    edges = spec.get("edges", [])
+    ids = [e.get("id") for e in ents]
+    dup = {i for i in ids if i is not None and ids.count(i) > 1}
+    if dup:
+        warns.append(f"duplicate entity ids: {sorted(dup)}")
+    idset = set(i for i in ids if i is not None)
+    for i, ed in enumerate(edges):
+        if ed.get("from") not in idset or ed.get("to") not in idset:
+            warns.append(f"edge[{i}] references unknown entity "
+                         f"'{ed.get('from')}' or '{ed.get('to')}'")
+        if not ed.get("type"):
+            warns.append(f"edge[{i}] missing 'type'")
+        if not ed.get("source"):
+            warns.append(f"edge[{i}] missing 'source'")
+    for i, e in enumerate(ents):
+        if not e.get("label"):
+            warns.append(f"entity[{i}] '{e.get('id')}' missing 'label'")
+        if not e.get("source"):
+            warns.append(f"entity[{i}] '{e.get('id')}' missing 'source'")
+    if not ents and not edges and not spec.get("chart"):
+        warns.append("spec has no entities/edges and no chart")
+    return warns
+
+
+def build_data_map(spec):
+    """Entity/edge/group records with source + encoding, plus a reverse
+    source -> glyph-id index (bidirectional traceability)."""
+    ents = spec.get("entities", [])
+    glyphs = []
+    for e in ents:
+        glyphs.append({"id": f"entity-{e['id']}", "kind": "entity",
+                       "label": e.get("label", e["id"]),
+                       "role": e.get("role", ""),
+                       "shape": e.get("shape", "rounded_rect"),
+                       "encoding": "node box (label + role)",
+                       "source": e.get("source", "")})
+    ents_by_id = {e["id"]: e for e in ents}
+    for i, ed in enumerate(spec.get("edges", [])):
+        a, b = ents_by_id.get(ed.get("from")), ents_by_id.get(ed.get("to"))
+        glyphs.append({"id": f"edge-{i}", "kind": "edge",
+                       "from": ed.get("from"), "to": ed.get("to"),
+                       "type": ed.get("type", "undirected"),
+                       "label": ed.get("label", ""),
+                       "encoding": ("arrow (activation/causal)" if
+                                    EDGE_STYLES.get(ed.get("type", ""), {}).get("arrow")
+                                    else "T-bar (inhibition)" if
+                                    EDGE_STYLES.get(ed.get("type", ""), {}).get("bar")
+                                    else "plain line (undirected/binding)"),
+                       "source": ed.get("source", "")})
+    for i, g in enumerate(spec.get("groups", [])):
+        glyphs.append({"id": f"group-{i}", "kind": "group",
+                       "label": g.get("label", g.get("id", "")),
+                       "members": g.get("members", []),
+                       "encoding": "containment box (hierarchy)",
+                       "source": g.get("source", "")})
+    source_index = {}
+    for g in glyphs:
+        if g.get("source"):
+            source_index.setdefault(g["source"], []).append(g["id"])
+    return {"glyphs": glyphs, "source_index": source_index}
 
 
 def export_svg(svg_path, out_png, out_pdf, png_w, png_h, dpi):
@@ -649,12 +731,16 @@ def main():
 
     normalize_spec(spec)
     is_chart = bool(spec.get("chart", {}).get("series"))
+    spec_warnings = validate_spec(spec)
     svg_text = build_chart(spec) if is_chart else build_svg(spec)
     layout_warnings = layout_check(spec) if not is_chart else []
     svg_path = outdir / (args.name + ".svg")
     svg_path.write_text(svg_text, encoding="utf-8")
     (outdir / (args.name + ".spec.json")).write_text(
         json.dumps(spec, ensure_ascii=False, indent=1), encoding="utf-8")
+    data_map = build_data_map(spec)
+    (outdir / (args.name + ".data-map.json")).write_text(
+        json.dumps(data_map, ensure_ascii=False, indent=1), encoding="utf-8")
     page = spec.get("page", {})
     W_mm = page.get("width_mm", 174)
     H_mm = page.get("height_mm", 90)
@@ -680,10 +766,13 @@ def main():
 
     checks = check_exports(svg_path, png_path, pdf_path, page)
     record["export_checks"] = checks
-    record["layout_warnings"] = layout_warnings
+    all_warns = spec_warnings + layout_warnings
+    record["validation_warnings"] = all_warns
     manifest = {"spec": spec, "renderers": {k: record.get(k)
                                             for k in ("png", "pdf")},
-                "checks": checks, "layout_warnings": layout_warnings}
+                "checks": checks, "validation_warnings": all_warns,
+                "layout_warnings": layout_warnings,
+                "glyph_count": len(data_map.get("glyphs", []))}
     (outdir / (args.name + ".manifest.json")).write_text(
         json.dumps(manifest, ensure_ascii=False, indent=1), encoding="utf-8")
 
@@ -693,7 +782,7 @@ def main():
                       "pdf": str(pdf_path) if pdf_path.exists() else None,
                       "renderers": record,
                       "checks": checks,
-                      "layout_warnings": layout_warnings},
+                      "validation_warnings": all_warns},
                      ensure_ascii=False, indent=1))
     if not png_path.exists() and not pdf_path.exists():
         print("[warn] no SVG renderer available; editable SVG only "

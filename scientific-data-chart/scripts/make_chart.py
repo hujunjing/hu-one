@@ -244,17 +244,30 @@ def _scatter(ax, chart, style, pal, base_pt):
             continue
         xs = [_nan(v) for v in raw_x]
         ys = [_nan(v) for v in raw_y]
+        xerr = [_nan(v) for v in s["xerr"]] if s.get("xerr") else None
+        yerr = [_nan(v) for v in s["yerr"]] if s.get("yerr") else None
         color = _series_color(s, pal[j % len(pal)])
         lab = s.get("label", f"series-{j}")
         if isinstance(s.get("n"), (int, float)):
             lab = f"{lab} (n={int(s['n'])})"
-        coll = ax.scatter(xs, ys, s=s.get("size", 18), label=lab, color=color,
-                          edgecolors="white", linewidths=0.3, zorder=3)
-        coll.set_gid(f"scatter-{j}")
+        if xerr is not None or yerr is not None:
+            eb = ax.errorbar(xs, ys, xerr=xerr, yerr=yerr, fmt="o", label=lab,
+                             color=color, ms=3, lw=0, capsize=2.0,
+                             elinewidth=0.6, ecolor=color, zorder=3)
+            eb[0].set_gid(f"scatter-{j}")
+        else:
+            coll = ax.scatter(xs, ys, s=s.get("size", 18), label=lab, color=color,
+                              edgecolors="white", linewidths=0.3, zorder=3)
+            coll.set_gid(f"scatter-{j}")
         for i in range(len(raw_x)):
             glyphs.append({"id": f"point-{j}-{i}", "kind": "point",
                            "series": s.get("label", f"series-{j}"),
-                           "x": raw_x[i], "value": raw_y[i], "color": color,
+                           "x": raw_x[i], "value": raw_y[i],
+                           "x_error": s.get("xerr", [None] * len(raw_x))[i]
+                           if s.get("xerr") and i < len(s["xerr"]) else None,
+                           "y_error": s.get("yerr", [None] * len(raw_x))[i]
+                           if s.get("yerr") and i < len(s["yerr"]) else None,
+                           "color": color,
                            "encoding": "point (x, y) position",
                            "source": s.get("source", "")})
     return glyphs, warns
@@ -375,8 +388,43 @@ def _heatmap(ax, chart, style, pal, base_pt):
     return glyphs, warns
 
 
+def _pie(ax, chart, style, pal, base_pt):
+    """Pie/donut: sector angle encodes value/total. Each slice carries source."""
+    raw = chart.get("values", [])
+    labels = chart.get("labels", [])
+    if not raw:
+        return [], ["pie missing 'values'"]
+    vals = [_nan(v) for v in raw]
+    colors = _palette(style, len(vals))
+    wedges, _texts, autotexts = ax.pie(
+        vals, autopct=chart.get("autopct", "%1.1f%%"),
+        colors=colors, startangle=chart.get("startangle", 90),
+        counterclock=False, pctdistance=0.78)
+    for w in wedges:
+        w.set_edgecolor("white")
+        w.set_linewidth(0.6)
+    ax.axis("equal")
+    total = sum(v for v in vals if v == v and v > 0) or 1.0
+    srcs = chart.get("sources", [])
+    glyphs = []
+    for i, w in enumerate(wedges):
+        gid = f"slice-{i}"
+        w.set_gid(gid)
+        glyphs.append({"id": gid, "kind": "slice",
+                       "label": labels[i] if i < len(labels) else i,
+                       "value": raw[i] if i < len(raw) else None,
+                       "pct": round(vals[i] / total * 100, 2) if i < len(vals) else None,
+                       "color": colors[i % len(colors)],
+                       "encoding": "sector angle ∝ value / total",
+                       "source": srcs[i] if i < len(srcs) else chart.get("source", "")})
+    if labels:
+        ax.legend(wedges, [str(l) for l in labels], frameon=False,
+                  fontsize=base_pt * 0.85, loc=chart.get("legend_loc", "best"))
+    return glyphs, []
+
+
 RENDERERS = {"bar": _bar, "line": _line, "scatter": _scatter,
-             "box": _box, "heatmap": _heatmap}
+             "box": _box, "heatmap": _heatmap, "pie": _pie}
 
 
 def _add_significance(ax, chart, glyphs, base_pt):
@@ -407,14 +455,28 @@ def _add_significance(ax, chart, glyphs, base_pt):
 def render_chart(ax, chart, style, base_pt):
     kind = chart.get("kind", "bar")
     fn = RENDERERS.get(kind, _bar)
-    pal = _palette(style, len(chart.get("series", [])) + 1)
+    pal = _palette(style, max(len(chart.get("series", [])), len(chart.get("values", []))) + 1)
     glyphs, warns = fn(ax, chart, style, pal, base_pt)
     warns += _add_significance(ax, chart, glyphs, base_pt)
-    ax.set_xlabel(chart.get("x_label", ""), fontsize=base_pt)
-    ax.set_ylabel(chart.get("y_label", ""), fontsize=base_pt)
+    if kind != "pie":
+        ax.set_xlabel(chart.get("x_label", ""), fontsize=base_pt)
+        ax.set_ylabel(chart.get("y_label", ""), fontsize=base_pt)
+        if chart.get("y_scale") == "log":
+            ax.set_yscale("log")
+        if chart.get("x_scale") == "log":
+            ax.set_xscale("log")
     ax.tick_params(labelsize=base_pt * 0.9)
-    if chart.get("series") and kind != "heatmap" and kind != "box":
-        ax.legend(frameon=False, fontsize=base_pt * 0.85, loc=chart.get("legend_loc", "best"))
+    # rotate long category labels (explicit degrees or auto)
+    rot = chart.get("rotate_labels")
+    cats = chart.get("categories", [])
+    if rot is None and kind != "pie" and any(len(str(c)) > 8 for c in cats):
+        rot = 45
+    if rot:
+        plt.setp(ax.get_xticklabels(), rotation=rot, ha="right")
+    if kind not in ("heatmap", "box", "pie"):
+        if chart.get("series"):
+            ax.legend(frameon=False, fontsize=base_pt * 0.85,
+                      loc=chart.get("legend_loc", "best"))
     return glyphs, warns
 
 
@@ -433,6 +495,11 @@ def validate(chart, glyphs, warns):
     elif kind == "box":
         if not y_label:
             warns.append("box chart missing y_label (with unit)")
+    elif kind == "pie":
+        if not chart.get("labels"):
+            warns.append("pie missing 'labels'")
+        if not chart.get("values"):
+            warns.append("pie missing 'values'")
     else:
         if not x_label or not y_label:
             warns.append("axis label missing: provide x_label and y_label "
@@ -474,6 +541,13 @@ def validate(chart, glyphs, warns):
         if neg:
             warns.append("bar chart has negative value(s) — bar baseline is 0; "
                          "consider a different encoding")
+    if chart.get("y_scale") == "log" or chart.get("x_scale") == "log":
+        vals = [g["value"] for g in glyphs
+                if isinstance(g.get("value"), (int, float))]
+        nonpos = [v for v in vals if v <= 0]
+        if nonpos:
+            warns.append(f"log scale with {len(nonpos)} non-positive value(s) "
+                         "— they will be dropped by matplotlib")
     for c in chart.get("categories", []):
         if len(str(c)) > 12:
             warns.append(f"long category label '{c}' may overlap — rotate or abbreviate")
@@ -615,8 +689,14 @@ def main():
     checks = check_exports(svg_path, png_path, pdf_path, page, record)
     (outdir / (args.name + ".spec.json")).write_text(
         json.dumps(spec, ensure_ascii=False, indent=1), encoding="utf-8")
+    source_index = {}
+    for g in all_glyphs:
+        src = g.get("source", "")
+        if src:
+            source_index.setdefault(src, []).append(g["id"])
     (outdir / (args.name + ".data-map.json")).write_text(
         json.dumps(_json_safe({"chart": charts[0], "glyphs": all_glyphs,
+                               "source_index": source_index,
                                "axes": {"x_label": charts[0].get("x_label", ""),
                                         "y_label": charts[0].get("y_label", "")},
                                "style": style}),

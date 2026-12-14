@@ -40,9 +40,13 @@
 | `scatter` | `series[].x`, `series[].y` | `size`(点大小), `n` |
 | `box` | `series[].values`(原始数据) 或 `series[].stats`(min,q1,median,q3,max 五元组) | `n` |
 | `heatmap` | `matrix`(2D), `color_label`(色阶含义/单位) | `x_labels`, `y_labels`, `vmin`, `vmax`, `cmap` |
+| `pie` | `values`, `labels` | `sources`(每扇区来源), `autopct`, `startangle` |
 
 通用可选：`series[].color`、`series[].source`、`legend_loc`、
-`significance[]`（`between` 是分类下标、`p` 或 `stars`、`source`）。
+`significance[]`（`between` 是分类下标、`p` 或 `stars`、`source`）、
+`y_scale`/`x_scale`（`"log"` 对数轴，脚本会对非正值告警）、
+`rotate_labels`（分类标签旋转度数，长标签自动 45°）、
+`series[].xerr`/`yerr`（散点误差线）。
 
 ## 多面板
 
@@ -76,5 +80,6 @@
 
 - `figureNN.svg` 可编辑源；`figureNN.png` 300 dpi；`figureNN.pdf` 矢量；
 - `figureNN.spec.json` 规范化 spec；`figureNN.data-map.json` 图元↔源映射
-  （每个 glyph 带 `source` 与 `encoding`，如「柱高∝值」「点坐标」「色阶范围」）;
+  （`glyphs`：每个图元带 `source` 与 `encoding`；`source_index`：源→图元 id 反向
+  索引，双向可核验）;
 - `figureNN.manifest.json` 渲染器 + 导出检查 + `validation_warnings`。

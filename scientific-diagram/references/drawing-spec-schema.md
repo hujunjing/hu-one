@@ -70,7 +70,17 @@ spec + shared envelope.
 
 规则：每个 `series` 带 `source`；`y_label` 写单位（如 `Score (%)`）；图例项与
 series 一一对应、颜色一致；数值按给定值绘制（**不做统计计算**），改 `values`
-重跑即重绘。
+重跑即重绘。series 可选 `errors`（误差线，需 `error_kind`：SD/SEM/CI）与 `n`
+（样本量，会写进图例 `(n=…)`）。
+
+## 输出与校验（脚本自动生成）
+
+- `figureNN.svg`（可编辑源）+ `figureNN.png`（300dpi）+ `figureNN.pdf`（矢量）；
+- `figureNN.spec.json`（可重绘）；
+- `figureNN.data-map.json`：`glyphs`（每个 entity/edge/group 带 `source` 与
+  `encoding`）+ `source_index`（源→图元 id 反向索引，双向可核验）；
+- `figureNN.manifest.json`：渲染器 + 导出检查 + `validation_warnings`
+  （重复 id、悬空边、缺 source/label、布局重叠/出界等）。
 
 ## Field rules
 
