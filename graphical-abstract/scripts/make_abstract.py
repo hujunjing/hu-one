@@ -648,6 +648,25 @@ def _libreoffice_svg_to_pdf(svg_path, out_pdf):
     return Path(out_pdf).exists() and Path(out_pdf).stat().st_size > 0
 
 
+def _strip_png_meta(path):
+    """Drop timestamp/text metadata chunks so the PNG is byte-deterministic."""
+    data = Path(path).read_bytes()
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        return
+    out = bytearray(data[:8])
+    i = 8
+    while i + 12 <= len(data):
+        length = int.from_bytes(data[i:i + 4], "big")
+        ctype = data[i + 4:i + 8]
+        if ctype in (b"tIME", b"tEXt", b"zTXt", b"iTXt"):
+            i += 12 + length
+            continue
+        end = i + 12 + length
+        out += data[i:end] if end <= len(data) else data[i:]
+        i = end
+    Path(path).write_bytes(bytes(out))
+
+
 def export_svg(svg_path, out_png, out_pdf, png_w, png_h, dpi):
     """Return a record of which renderer produced PNG and PDF."""
     renderers = [("cairosvg", ["python3", "-m", "cairosvg", svg_path, "-o", out_png,
@@ -674,6 +693,8 @@ def export_svg(svg_path, out_png, out_pdf, png_w, png_h, dpi):
             break
     if png_rec is None:
         png_rec = matplotlib_fallback(svg_path, out_png, png_w, png_h, dpi)
+    if Path(out_png).exists():
+        _strip_png_meta(out_png)
     # PDF: prefer a vector converter that keeps text selectable + fonts embedded
     pdf_rec = None
     if which("libreoffice") and _libreoffice_svg_to_pdf(svg_path, out_pdf):
