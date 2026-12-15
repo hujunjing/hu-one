@@ -1,2 +1,2 @@
-https://github.com/hujunjing/hu-one
-graphical-abstract/
+https://github.com/hujunjing/hu-one/tree/main/graphical-abstract
+SKILL.md

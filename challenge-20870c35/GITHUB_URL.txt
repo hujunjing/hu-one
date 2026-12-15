@@ -1,2 +1,2 @@
-https://github.com/hujunjing/hu-one
-challenge-20870c35/
+https://github.com/hujunjing/hu-one/tree/main/challenge-20870c35
+SKILL.md

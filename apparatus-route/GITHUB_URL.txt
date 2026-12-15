@@ -1,2 +1,2 @@
-https://github.com/hujunjing/hu-one
-apparatus-route/
+https://github.com/hujunjing/hu-one/tree/main/apparatus-route
+SKILL.md

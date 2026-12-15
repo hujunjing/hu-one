@@ -1,2 +1,2 @@
-https://github.com/hujunjing/hu-one
-biological-pathway/
+https://github.com/hujunjing/hu-one/tree/main/biological-pathway
+SKILL.md

@@ -1,2 +1,2 @@
-https://github.com/hujunjing/hu-one
-scientific-data-chart/
+https://github.com/hujunjing/hu-one/tree/main/scientific-data-chart
+SKILL.md

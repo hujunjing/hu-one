@@ -1,2 +1,2 @@
-https://github.com/hujunjing/hu-one
-ppt-6ad93034/
+https://github.com/hujunjing/hu-one/tree/main/ppt-6ad93034
+SKILL.md
